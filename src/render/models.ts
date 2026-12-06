@@ -30,6 +30,13 @@ export const DECOR_KEYS = [
   'decor_v2Base',
 ];
 
+/**
+ * Wall model keys: sandbag walls placed along tile edges (1 tile = 2 world
+ * units, so `wall_sandbag` is exactly one tile edge long). Loaded like the
+ * scenery keys, but not part of any placement layout yet.
+ */
+export const WALL_KEYS = ['wall_sandbag'];
+
 /** Highest tower level that has a model file. */
 const MAX_TOWER_LEVEL = 2;
 
@@ -147,7 +154,7 @@ export async function loadModelLibrary(
   onProgress?: (loaded: number, total: number) => void,
   overrides?: Record<string, string>,
 ): Promise<ModelLibrary> {
-  const keys = [...allModelKeys(), ...DECOR_KEYS];
+  const keys = [...allModelKeys(), ...DECOR_KEYS, ...WALL_KEYS];
   const loader = new GLTFLoader();
   const templates = new Map<string, THREE.Object3D>();
   const animations = new Map<string, THREE.AnimationClip[]>();

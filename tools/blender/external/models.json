@@ -186,12 +186,15 @@
     "credit": "[PLA Type 63 107mm rocket launcher](https://sketchfab.com/) by unknown author, CC BY 4.0"
   },
   "sandbags": {
-    "file": "downloads/sandbags.glb",
+    "file": "downloads/sandbags (1).glb",
+    "exclude": [
+      "lod001"
+    ],
     "length": 0.6,
     "yaw": 0,
     "maxTris": 1400,
     "outDir": "tools/blender/external/build",
-    "credit": "[Sandbags](https://sketchfab.com/3d-models/sandbags-17f28fa711a44f5694a5bcf3a9d96899) by VyrianStudios, CC BY 4.0"
+    "credit": "[Sandbags](https://sketchfab.com/) by unknown author, CC BY 4.0"
   },
   "crew_soldier": {
     "file": "downloads/soldier_crouched_alert_anim.glb",
@@ -254,5 +257,21 @@
     "maxTris": 6000,
     "maxTexture": 512,
     "credit": "[Rocket launch base low poly](https://sketchfab.com/) by unknown author, CC BY 4.0"
+  },
+  "wall_sandbag": {
+    "file": "downloads/sandbags (1).glb",
+    "exclude": [
+      "lod001"
+    ],
+    "length": 2.0,
+    "yaw": 0,
+    "scale": [
+      1.0,
+      0.575,
+      0.69
+    ],
+    "maxTris": 1500,
+    "maxTexture": 512,
+    "credit": "[Sandbags](https://sketchfab.com/) by unknown author, CC BY 4.0"
   }
 }

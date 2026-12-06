@@ -47,26 +47,27 @@ MAX_TEXTURE = 512
 CREW_MAX_TEXTURE = 1024
 
 # Per-kind geometry. radius is the base sandbag-ring radius at level 0; the
-# sandbag rows are scaled 2.5x in their local Y (thickness) and Z (height).
-# gun_scale multiplies the imported gun so it towers over the old size.
-# gap_back leaves the rear of the ring open (for the crew and a big recoil).
+# sandbag rows are scaled SAND_SCALE x in their local Y (thickness) and Z
+# (height). gun_scale multiplies the imported gun so it towers over the old
+# size. gap_back leaves the rear of the ring open (for the crew and a big
+# recoil).
 KINDS = {
     # Gun sizes rise MG < mortar < AT gun < howitzer, all below a light tank
     # (0.95 x ENEMY_SCALE 3 = 2.85 long in the game).
-    'mg': {'radius': 0.70, 'gap_back': False, 'gun_scale': 2.0},
-    'mortar': {'radius': 0.75, 'gap_back': False, 'gun_scale': 3.4},
-    'atGun': {'radius': 1.0, 'gap_back': True, 'gun_scale': 2.45},
-    'howitzer': {'radius': 1.10, 'gap_back': True, 'gun_scale': 2.25},
+    'mg': {'radius': 0.85, 'gap_back': False, 'gun_scale': 2.0},
+    'mortar': {'radius': 0.90, 'gap_back': False, 'gun_scale': 3.4},
+    'atGun': {'radius': 1.15, 'gap_back': True, 'gun_scale': 2.45},
+    'howitzer': {'radius': 1.25, 'gap_back': True, 'gun_scale': 2.25},
     # Type 63 rocket launcher: imported 0.598 long, 3.9x puts it at ~2.33,
     # between the AT gun (~2.33) and the howitzer (~2.59).
-    'rocket': {'radius': 1.3, 'gap_back': True, 'gun_scale': 3.9},
+    'rocket': {'radius': 1.45, 'gap_back': True, 'gun_scale': 3.9},
 }
 # Uniform scale applied to the whole tower root content per level (0, 1, 2).
 GROWTH = (1.0, 1.15, 1.3)
 # Level 2 adds one extra outer ring this far outside the inner ring.
 OUTER_RING_OFFSET = 0.25
 # Sandbag rows are stretched this much in local Y (thickness) and Z (height).
-SAND_SCALE = 2.5
+SAND_SCALE = 1.3
 # Crew positions in turret space (x forward, y left), feet on the ground.
 # Exactly two soldiers per kind, kneeling inside the sandbag ring.
 CREW_POS = {
@@ -84,7 +85,7 @@ CREW_POS = {
 # from looking stamped out. The `barrel` anchor sits at the front soldier's
 # rifle height, 0.5 ahead of the turret origin.
 SQUAD = {
-    'radius': 0.9,
+    'radius': 1.05,
     'arc': (-60.0, 60.0),
     'crew': [(0.25, -0.6), (0.25, 0.0), (0.25, 0.6),
              (-0.35, -0.3), (-0.35, 0.3), (-0.35, 0.9)],
@@ -158,7 +159,7 @@ def sandbag_ring_external(root, radius, layers, gap_back, arc=None):
         n = max(2, math.ceil(span * radius / 0.5))
         chord = 2 * radius * math.sin(span / (2 * n)) * 1.08
     scale_x = chord / row_len
-    # Layers stack directly on one another at the scaled row height (~0.16).
+    # Layers stack directly on one another at the scaled row height (~0.77).
     step = height * SAND_SCALE
 
     placed = []

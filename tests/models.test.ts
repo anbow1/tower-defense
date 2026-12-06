@@ -6,8 +6,9 @@ import path from 'node:path';
 import { Game } from '../src/logic/game';
 import { createEnemy } from '../src/logic/enemy';
 import type { TowerKind } from '../src/logic/types';
-import { DECOR_KEYS, ENEMY_KINDS, ModelLibrary, allModelKeys, towerModelKey } from '../src/render/models';
+import { DECOR_KEYS, ENEMY_KINDS, ModelLibrary, WALL_KEYS, allModelKeys, towerModelKey } from '../src/render/models';
 import { ENEMY_SCALE, World } from '../src/render/world';
+import { readGlb } from './helpers/glb';
 
 const MODELS_DIR = fileURLToPath(new URL('../public/models/', import.meta.url));
 const TOWER_KINDS: TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer', 'rocket', 'squad'];
@@ -79,6 +80,32 @@ describe('DECOR_KEYS', () => {
       expect(allModelKeys()).not.toContain(key);
       expect(existsSync(path.join(MODELS_DIR, `${key}.glb`)), `${key}.glb is missing`).toBe(true);
     }
+  });
+});
+
+describe('WALL_KEYS', () => {
+  it('lists the wall keys, none of them a game or scenery key', () => {
+    expect(WALL_KEYS).toHaveLength(1);
+    expect(new Set(WALL_KEYS).size).toBe(1);
+    for (const key of WALL_KEYS) {
+      expect(allModelKeys()).not.toContain(key);
+      expect(DECOR_KEYS).not.toContain(key);
+      expect(existsSync(path.join(MODELS_DIR, `${key}.glb`)), `${key}.glb is missing`).toBe(true);
+    }
+  });
+
+  it('wall_sandbag is one tile edge long: 2 units, 0.55 high, on the ground', () => {
+    const gltf = readGlb(path.join(MODELS_DIR, 'wall_sandbag.glb'));
+    // Both nodes (the "wall_sandbag" root and its "body" mesh) carry no
+    // transform, so the mesh's local bounds are the world bounds. glTF is
+    // Y-up: Y is the height, X the length along the tile edge, Z the thickness.
+    const primitive = gltf.meshes[0].primitives[0];
+    const pos = gltf.accessors[primitive.attributes.POSITION];
+    const [minX, minY, minZ] = pos.min;
+    const [maxX, , maxZ] = pos.max;
+    expect(maxX - minX).toBeCloseTo(2.0, 2);
+    expect(maxZ - minZ).toBeCloseTo(0.35, 1);
+    expect(minY).toBeCloseTo(0.0, 2);
   });
 });
 

@@ -12,7 +12,7 @@
 - gun_atGun: [ZiS-2 57mm anti-tank gun](https://sketchfab.com/3d-models/zis-2-57mm-anti-tank-gun-61e3cb4b62ad48b186596b0cd88fc156) by Sergey Filin, CC BY 4.0
 - gun_howitzer: [152mm M-10 Howitzer](https://sketchfab.com/3d-models/152mm-m-10-howitzer-ec7f938f86644e68adbe3e586b92843b) by Muhamad Mirza Arrafi, CC BY 4.0
 - gun_rocket: [PLA Type 63 107mm rocket launcher](https://sketchfab.com/) by unknown author, CC BY 4.0
-- sandbags: [Sandbags](https://sketchfab.com/3d-models/sandbags-17f28fa711a44f5694a5bcf3a9d96899) by VyrianStudios, CC BY 4.0
+- sandbags: [Sandbags](https://sketchfab.com/) by unknown author, CC BY 4.0
 - crew_soldier: [Soldier crouched alert anim](https://sketchfab.com/) by britdawgmasterfunk, CC BY 4.0
 - decor_church: [Church-Ruins-X-St.Jonas](https://sketchfab.com/3d-models/church-ruins-x-stjonas-ad241cfdc0f249749b3fd3a3717cacad) by -X-ScornGames, CC BY 4.0
 - decor_frenchHouse: [French House WW2](https://sketchfab.com/3d-models/french-house-ww2-b79fc74625354c2c8b693ae3b5645cf0) by Thomas Visonà, CC BY 4.0
@@ -20,3 +20,4 @@
 - decor_townHouse: [Town House](https://sketchfab.com/3d-models/town-house-e72d938df5fb48f8893a26a3e1ce24aa) by local.yany, CC BY 4.0
 - decor_wreck: [damaged EE-9 Cascavel tank](https://sketchfab.com/3d-models/damaged-ee-9-cascavel-tank-7ef593b344624e6388eaa44b5551fad7) by Aj Alhejaj, CC BY 4.0
 - decor_v2Base: [Rocket launch base low poly](https://sketchfab.com/) by unknown author, CC BY 4.0
+- wall_sandbag: [Sandbags](https://sketchfab.com/) by unknown author, CC BY 4.0

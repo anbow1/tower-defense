@@ -6,6 +6,9 @@ the project conventions into it and exports `public/models/<key>.glb`:
 
 - front points to +X, up is +Z, the origin sits on the ground at the center,
 - the model is scaled so its X extent equals the configured `length`,
+- an optional `scale` [sx, sy, sz] then multiplies the size per axis (for
+  models whose proportions have to change, e.g. a wall that is 2 units long
+  but only 0.55 high),
 - the root object is named exactly like the key,
 - an object named `turret` (origin on its rotation axis) with a `barrel` child.
 
@@ -270,6 +273,29 @@ def _fit(objects, axis, target):
     offset = Vector((-(mins.x + maxs.x) / 2, -(mins.y + maxs.y) / 2, -mins.z))
     for obj in objects:
         obj.matrix_world = Matrix.Translation(offset) @ obj.matrix_world
+
+
+def _scale_parts(objects, scale):
+    """Multiply the world transform by a per-axis (sx, sy, sz) scale.
+
+    Runs after `_fit`, so the axis the model was fitted to keeps its target
+    size when its factor is 1.0 and the other axes can be stretched or
+    squashed to reach a height or thickness the source model does not have.
+    The scale is about the world origin, which `_fit` has already put at the
+    centre of the model in X/Y with its bottom on Z=0, so the model stays
+    centred and grounded.
+    """
+    if not isinstance(scale, (list, tuple)) or len(scale) != 3:
+        _fail(f'"scale" must be [sx, sy, sz], got {scale!r}')
+    try:
+        factors = tuple(float(value) for value in scale)
+    except (TypeError, ValueError):
+        _fail(f'"scale" must be three numbers, got {scale!r}')
+    if any(factor <= 0.0 for factor in factors):
+        _fail(f'"scale" factors must be positive, got {scale!r}')
+    scaling = Matrix.Diagonal((factors[0], factors[1], factors[2], 1.0))
+    for obj in objects:
+        obj.matrix_world = scaling @ obj.matrix_world
 
 
 def _decimate(objects, max_tris):
@@ -566,6 +592,8 @@ def process(key, cfg):
         _rotate_euler(parts, cfg['rotate'])
     _rotate(parts, cfg.get('yaw', 0))
     _fit(parts, fit_axis, fit_target)
+    if cfg.get('scale'):
+        _scale_parts(parts, cfg['scale'])
     _apply_transforms(parts)
     tris_before, tris_after = _decimate(parts, cfg.get('maxTris') or 0)
     _shrink_images(max_texture)
