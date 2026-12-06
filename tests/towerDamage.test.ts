@@ -105,19 +105,19 @@ describe('repairCost', () => {
 
   it('scales with the missing fraction of health', () => {
     const tower = buildings.placeTower('mg', 1, 1, wallet)!;
-    // invested 50, maxHp 120, half damaged: 50 * 0.25 * 0.5 = 6.25 -> 7.
+    // invested 50, maxHp 120, half damaged: 50 * 1.0 * 0.5 = 25.
     buildings.damageTower(tower, 60);
     expect(tower.hp).toBe(60);
     expect(repairCost(tower)).toBe(Math.ceil(50 * REPAIR_COST_RATE * 0.5));
-    expect(repairCost(tower)).toBe(7);
+    expect(repairCost(tower)).toBe(25);
   });
 
-  it('costs a quarter of the invested points when destroyed', () => {
+  it('costs the full invested points when destroyed', () => {
     const tower = buildings.placeTower('mg', 1, 1, wallet)!;
     buildings.damageTower(tower, 1000);
     expect(tower.hp).toBe(0);
     expect(repairCost(tower)).toBe(Math.max(1, Math.ceil(50 * REPAIR_COST_RATE * 1)));
-    expect(repairCost(tower)).toBe(13);
+    expect(repairCost(tower)).toBe(50);
   });
 
   it('costs at least 1 point for any damage', () => {
@@ -132,7 +132,7 @@ describe('repairTower', () => {
     const tower = buildings.placeTower('mg', 1, 1, wallet)!;
     buildings.damageTower(tower, 1000);
     const cost = repairCost(tower);
-    expect(cost).toBe(13);
+    expect(cost).toBe(50);
     const points = wallet.points;
 
     expect(buildings.repairTower(tower, wallet)).toBe(true);

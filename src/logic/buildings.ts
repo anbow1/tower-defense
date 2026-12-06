@@ -38,8 +38,9 @@ export interface Wire {
 /** Fraction of the invested points a player gets back when selling. */
 export const SELL_REFUND_RATE = 0.6;
 
-/** Fraction of the invested points charged for a fully destroyed tower's repair. */
-export const REPAIR_COST_RATE = 0.25;
+/** Fraction of the invested points charged for a fully destroyed tower's repair;
+ *  1.0 means a full repair costs as much as building the tower from scratch. */
+export const REPAIR_COST_RATE = 1.0;
 
 /** Points to fully repair a tower. 0 when it is already at full health. */
 export function repairCost(tower: Tower): number {

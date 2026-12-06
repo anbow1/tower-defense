@@ -116,45 +116,45 @@ export const TOWERS: Record<TowerKind, TowerStats> = {
     kind: 'mg',
     name: 'Browning M1919 MG nest',
     levels: [
-      { damage: 7, range: 4, hp: 120, fireRate: 6, penetration: 5, splashRadius: 0, cost: 50 },
-      { damage: 9, range: 4.5, hp: 170, fireRate: 7, penetration: 8, splashRadius: 0, cost: 60 },
-      { damage: 13, range: 5, hp: 240, fireRate: 8, penetration: 12, splashRadius: 0, cost: 90 },
+      { damage: 7, range: 5, hp: 120, fireRate: 6, penetration: 5, splashRadius: 0, cost: 50 },
+      { damage: 9, range: 5.63, hp: 170, fireRate: 7, penetration: 8, splashRadius: 0, cost: 60 },
+      { damage: 13, range: 6.25, hp: 240, fireRate: 8, penetration: 12, splashRadius: 0, cost: 90 },
     ],
   },
   mortar: {
     kind: 'mortar',
     name: 'M2 60mm mortar pit',
     levels: [
-      { damage: 26, range: 6, hp: 140, fireRate: 0.8, penetration: 15, splashRadius: 1.2, cost: 90 },
-      { damage: 36, range: 6.5, hp: 200, fireRate: 0.9, penetration: 20, splashRadius: 1.4, cost: 100 },
-      { damage: 51, range: 7, hp: 280, fireRate: 1, penetration: 25, splashRadius: 1.6, cost: 150 },
+      { damage: 26, range: 7.5, hp: 140, fireRate: 0.8, penetration: 15, splashRadius: 1.2, cost: 90 },
+      { damage: 36, range: 8.13, hp: 200, fireRate: 0.9, penetration: 20, splashRadius: 1.4, cost: 100 },
+      { damage: 51, range: 8.75, hp: 280, fireRate: 1, penetration: 25, splashRadius: 1.6, cost: 150 },
     ],
   },
   atGun: {
     kind: 'atGun',
     name: 'M1 57mm anti-tank gun',
     levels: [
-      { damage: 77, range: 6, hp: 180, fireRate: 0.7, penetration: 90, splashRadius: 0, cost: 150 },
-      { damage: 111, range: 6.5, hp: 260, fireRate: 0.8, penetration: 120, splashRadius: 0, cost: 160 },
-      { damage: 153, range: 7, hp: 360, fireRate: 0.9, penetration: 160, splashRadius: 0, cost: 240 },
+      { damage: 77, range: 7.5, hp: 180, fireRate: 0.7, penetration: 90, splashRadius: 0, cost: 150 },
+      { damage: 111, range: 8.13, hp: 260, fireRate: 0.8, penetration: 120, splashRadius: 0, cost: 160 },
+      { damage: 153, range: 8.75, hp: 360, fireRate: 0.9, penetration: 160, splashRadius: 0, cost: 240 },
     ],
   },
   howitzer: {
     kind: 'howitzer',
     name: 'M2A1 105mm howitzer',
     levels: [
-      { damage: 136, range: 9, hp: 220, fireRate: 0.35, penetration: 70, splashRadius: 1.8, cost: 250 },
-      { damage: 196, range: 10, hp: 320, fireRate: 0.4, penetration: 110, splashRadius: 2, cost: 260 },
-      { damage: 272, range: 11, hp: 450, fireRate: 0.45, penetration: 200, splashRadius: 2.2, cost: 380 },
+      { damage: 136, range: 11.25, hp: 220, fireRate: 0.35, penetration: 70, splashRadius: 1.8, cost: 250 },
+      { damage: 196, range: 12.5, hp: 320, fireRate: 0.4, penetration: 110, splashRadius: 2, cost: 260 },
+      { damage: 272, range: 13.75, hp: 450, fireRate: 0.45, penetration: 200, splashRadius: 2.2, cost: 380 },
     ],
   },
   rocket: {
     kind: 'rocket',
     name: 'Type 63 rocket launcher',
     levels: [
-      { damage: 220, range: 12, hp: 200, fireRate: 0.2, penetration: 150, splashRadius: 1.6, cost: 400 },
-      { damage: 300, range: 13, hp: 280, fireRate: 0.22, penetration: 200, splashRadius: 1.8, cost: 350 },
-      { damage: 420, range: 14, hp: 380, fireRate: 0.25, penetration: 260, splashRadius: 2.0, cost: 500 },
+      { damage: 220, range: 15, hp: 200, fireRate: 0.2, penetration: 150, splashRadius: 1.6, cost: 400 },
+      { damage: 300, range: 16.25, hp: 280, fireRate: 0.22, penetration: 200, splashRadius: 1.8, cost: 350 },
+      { damage: 420, range: 17.5, hp: 380, fireRate: 0.25, penetration: 260, splashRadius: 2.0, cost: 500 },
     ],
   },
   squad: {
@@ -162,16 +162,16 @@ export const TOWERS: Record<TowerKind, TowerStats> = {
     name: 'Infantry squad',
     levels: [
       {
-        damage: 3, range: 3.5, hp: 50, fireRate: 3, penetration: 2, splashRadius: 0, cost: 30,
-        bazooka: { shotsPerWave: 2, damage: 260, penetration: 120, range: 4.5, reload: 2.5 },
+        damage: 3, range: 4.38, hp: 50, fireRate: 3, penetration: 2, splashRadius: 0, cost: 30,
+        bazooka: { shotsPerWave: 2, damage: 260, penetration: 120, range: 5.63, reload: 2.5 },
       },
       {
-        damage: 4, range: 3.8, hp: 75, fireRate: 3.5, penetration: 3, splashRadius: 0, cost: 30,
-        bazooka: { shotsPerWave: 3, damage: 260, penetration: 120, range: 4.5, reload: 2.5 },
+        damage: 4, range: 4.75, hp: 75, fireRate: 3.5, penetration: 3, splashRadius: 0, cost: 30,
+        bazooka: { shotsPerWave: 3, damage: 260, penetration: 120, range: 5.63, reload: 2.5 },
       },
       {
-        damage: 5, range: 4.0, hp: 100, fireRate: 4, penetration: 4, splashRadius: 0, cost: 45,
-        bazooka: { shotsPerWave: 4, damage: 260, penetration: 120, range: 4.5, reload: 2.5 },
+        damage: 5, range: 5, hp: 100, fireRate: 4, penetration: 4, splashRadius: 0, cost: 45,
+        bazooka: { shotsPerWave: 4, damage: 260, penetration: 120, range: 5.63, reload: 2.5 },
       },
     ],
   },
