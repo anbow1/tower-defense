@@ -1,3 +1,4 @@
 node_modules
 dist
 __pycache__/
+tools/blender/external/downloads/

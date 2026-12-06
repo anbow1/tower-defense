@@ -1,0 +1,283 @@
+"""Turn a downloaded 3D model into a game-ready .glb.
+
+`models.json` next to this script lists every external model by game key. For
+each key the script imports the source file (.glb, .gltf, .fbx or .obj), bakes
+the project conventions into it and exports `public/models/<key>.glb`:
+
+- front points to +X, up is +Z, the origin sits on the ground at the center,
+- the model is scaled so its X extent equals the configured `length`,
+- the root object is named exactly like the key,
+- an object named `turret` (origin on its rotation axis) with a `barrel` child.
+
+It also regenerates `public/models/CREDITS.md` from the `credit` fields.
+
+Run it with:
+    blender --background --python tools/blender/external/import_external.py -- <key> [<key> ...]
+    blender --background --python tools/blender/external/import_external.py -- --all
+"""
+
+import json
+import math
+import os
+import sys
+import traceback
+
+import bpy
+from mathutils import Matrix, Vector
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+
+from common import (  # noqa: E402
+    empty, export_glb, join, parent, reset_scene, triangle_count)
+
+# Longest image side kept in the exported .glb; bigger ones are downscaled.
+MAX_IMAGE_SIDE = 1024
+
+
+def _fail(message):
+    """Report message on stderr and leave Blender with exit code 1."""
+    print(f'error: {message}', file=sys.stderr)
+    raise SystemExit(1)
+
+
+def _load_config():
+    """Read models.json next to this script."""
+    path = os.path.join(HERE, 'models.json')
+    with open(path, encoding='utf-8') as handle:
+        return json.load(handle)
+
+
+def _select(objects):
+    """Make objects the only selection, the first one active."""
+    bpy.ops.object.select_all(action='DESELECT')
+    for obj in objects:
+        obj.select_set(True)
+    if objects:
+        bpy.context.view_layer.objects.active = objects[0]
+
+
+def _apply_transforms(objects):
+    """Bake location, rotation and scale into the mesh data of every object."""
+    _select(objects)
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+
+
+def _import(path):
+    """Import path with the operator that matches its extension."""
+    extension = os.path.splitext(path)[1].lower()
+    if extension in ('.glb', '.gltf'):
+        bpy.ops.import_scene.gltf(filepath=path)
+    elif extension == '.fbx':
+        bpy.ops.import_scene.fbx(filepath=path)
+    elif extension == '.obj':
+        bpy.ops.wm.obj_import(filepath=path)
+    else:
+        _fail(f'unsupported file type {extension!r}: {path}')
+
+
+def _prepare():
+    """Unparent, bake transforms, drop non-mesh objects; return the meshes."""
+    meshes = [obj for obj in bpy.data.objects if obj.type == 'MESH']
+    if not meshes:
+        _fail('the imported file contains no mesh objects')
+    for obj in meshes:
+        obj.hide_viewport = False
+        obj.hide_render = False
+        try:
+            obj.hide_set(False)
+        except RuntimeError:
+            pass  # not in the current view layer, nothing to unhide
+    _select(meshes)
+    bpy.ops.object.parent_clear(type='CLEAR_KEEP_TRANSFORM')
+    _apply_transforms(meshes)
+    for obj in list(bpy.data.objects):
+        if obj.type != 'MESH':
+            bpy.data.objects.remove(obj, do_unlink=True)
+    return [obj for obj in bpy.data.objects if obj.type == 'MESH']
+
+
+def _group(meshes, cfg):
+    """Split meshes by name into (turret, barrel, body) object lists."""
+    turret_needle = (cfg.get('turret') or '').lower()
+    barrel_needle = (cfg.get('barrel') or '').lower()
+    groups = ([], [], [])
+    for obj in meshes:
+        name = obj.name.lower()
+        # The barrel needle comes first: a part called e.g. "Turret_Barrel" is
+        # the gun tube, not the turret it sits on.
+        if barrel_needle and barrel_needle in name:
+            groups[1].append(obj)
+        elif turret_needle and turret_needle in name:
+            groups[0].append(obj)
+        else:
+            groups[2].append(obj)
+    return groups
+
+
+def _join(objects, name):
+    """Join a group into one object called name; None when it is empty."""
+    if not objects:
+        return None
+    if len(objects) == 1:
+        objects[0].name = name
+        return objects[0]
+    return join(objects, name)
+
+
+def _rotate(objects, degrees):
+    """Spin every object around the world Z axis by degrees."""
+    spin = Matrix.Rotation(math.radians(degrees), 4, 'Z')
+    for obj in objects:
+        obj.matrix_world = spin @ obj.matrix_world
+
+
+def _world_bounds(objects):
+    """World-space (min, max) corner over the bounding boxes of objects."""
+    mins, maxs = Vector((math.inf, math.inf, math.inf)), Vector((-math.inf, -math.inf, -math.inf))
+    for obj in objects:
+        for corner in obj.bound_box:
+            point = obj.matrix_world @ Vector(corner)
+            mins = Vector(map(min, mins, point))
+            maxs = Vector(map(max, maxs, point))
+    return mins, maxs
+
+
+def _fit(objects, length):
+    """Scale so the X extent is `length`, then center on X/Y and ground on Z."""
+    mins, maxs = _world_bounds(objects)
+    extent = maxs - mins
+    if extent.x <= 0.0:
+        _fail('the model has no extent along X, cannot scale it')
+    scale = length / extent.x
+    for obj in objects:
+        obj.matrix_world = Matrix.Scale(scale, 4) @ obj.matrix_world
+    mins, maxs = _world_bounds(objects)
+    offset = Vector((-(mins.x + maxs.x) / 2, -(mins.y + maxs.y) / 2, -mins.z))
+    for obj in objects:
+        obj.matrix_world = Matrix.Translation(offset) @ obj.matrix_world
+
+
+def _decimate(objects, max_tris):
+    """Collapse the meshes until they fit max_tris; return the counts."""
+    before = triangle_count()
+    if max_tris <= 0 or before <= max_tris:
+        return before, before
+    ratio = max_tris / before
+    for obj in objects:
+        modifier = obj.modifiers.new('Decimate', 'DECIMATE')
+        modifier.decimate_type = 'COLLAPSE'
+        modifier.ratio = ratio
+        _select([obj])
+        bpy.ops.object.modifier_apply(modifier=modifier.name)
+    return before, triangle_count()
+
+
+def _shrink_images():
+    """Downscale every image bigger than MAX_IMAGE_SIDE, keeping the aspect."""
+    for image in bpy.data.images:
+        width, height = image.size
+        longest = max(width, height)
+        if longest <= MAX_IMAGE_SIDE:
+            continue
+        factor = MAX_IMAGE_SIDE / longest
+        try:
+            image.scale(max(1, round(width * factor)), max(1, round(height * factor)))
+        except RuntimeError:
+            pass  # generated or locked image, nothing to rescale
+
+
+def _assemble(body, turret, barrel, out_name):
+    """Create the root empty and parent the parts to it; return the root."""
+    root = empty(out_name)
+    if body is not None:
+        parent(body, root)
+    if turret is not None:
+        # Origin on the turret ring so the game can spin it around Z.
+        mins, maxs = _world_bounds([turret])
+        bpy.context.scene.cursor.location = (
+            (mins.x + maxs.x) / 2, (mins.y + maxs.y) / 2, mins.z)
+        _select([turret])
+        bpy.ops.object.origin_set(type='ORIGIN_CURSOR')
+        parent(turret, root)
+    if barrel is not None:
+        parent(barrel, turret if turret is not None else root)
+    return root
+
+
+def process(key, cfg):
+    """Import one models.json entry and export public/models/<out>.glb."""
+    for field in ('file', 'length'):
+        if field not in cfg:
+            _fail(f'{key}: models.json entry has no "{field}"')
+    source = os.path.normpath(os.path.join(HERE, cfg['file']))
+    if not os.path.isfile(source):
+        _fail(f'{key}: source file not found: {source}')
+    reset_scene()
+    _import(source)
+    meshes = _prepare()
+    turret_group, barrel_group, body_group = _group(meshes, cfg)
+    body = _join(body_group, 'body')
+    turret = _join(turret_group, 'turret')
+    barrel = _join(barrel_group, 'barrel')
+    parts = [part for part in (body, turret, barrel) if part is not None]
+    if not parts:
+        _fail(f'{key}: no mesh objects left after the import')
+    _rotate(parts, cfg.get('yaw', 0))
+    _fit(parts, cfg['length'])
+    _apply_transforms(parts)
+    tris_before, tris_after = _decimate(parts, cfg.get('maxTris') or 0)
+    _shrink_images()
+    _assemble(body, turret, barrel, cfg.get('out') or key)
+    export_glb(cfg.get('out') or key)
+    mins, maxs = _world_bounds(parts)
+    extent = maxs - mins
+    print(f'{key}: {tris_before} -> {tris_after} triangles, '
+          f'size {extent.x:.3f} x {extent.y:.3f} x {extent.z:.3f}')
+
+
+def _write_credits(config):
+    """Regenerate public/models/CREDITS.md from models.json, minus selftest."""
+    repo = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+    path = os.path.join(repo, 'public', 'models', 'CREDITS.md')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    lines = [f'- {key}: {cfg.get("credit", "")}'
+             for key, cfg in config.items() if key != 'selftest']
+    with open(path, 'w', encoding='utf-8') as handle:
+        for line in lines:
+            handle.write(line + '\n')
+
+
+def _keys(config):
+    """Model keys from the command line, or every key for --all."""
+    args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+    if not args:
+        _fail('usage: ... --python import_external.py -- <key> [<key> ...] | --all')
+    if '--all' in args:
+        return list(config)
+    unknown = [key for key in args if key not in config]
+    if unknown:
+        _fail(f'unknown model key(s): {", ".join(unknown)}; known: {", ".join(config)}')
+    return args
+
+
+def main():
+    config = _load_config()
+    failed = 0
+    for key in _keys(config):
+        try:
+            process(key, config[key])
+        except SystemExit:
+            # _fail() already printed the reason; carry on with the next key.
+            failed += 1
+        except Exception:
+            failed += 1
+            print(f'error while importing {key}:', file=sys.stderr)
+            traceback.print_exc()
+    _write_credits(config)
+    if failed:
+        _fail(f'{failed} model(s) failed')
+
+
+if __name__ == '__main__':
+    main()

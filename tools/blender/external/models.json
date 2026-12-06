@@ -1,0 +1,11 @@
+{
+  "selftest": {
+    "file": "../../../public/models/tiger.glb",
+    "length": 1.2,
+    "yaw": 0,
+    "turret": "turret",
+    "barrel": "barrel",
+    "maxTris": 20000,
+    "credit": "self-test"
+  }
+}
