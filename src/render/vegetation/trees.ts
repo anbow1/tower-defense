@@ -316,8 +316,9 @@ function makePlacement(
 /**
  * Deterministic scatter: forest (pine/broadleaf) only outside the play area,
  * thinning toward its edge and hugging the road valley; bushes anywhere,
- * sparse inside the play area. Rejects steep slopes and road corridors, plus
- * every spot inside an exclusion circle (buildings and wrecks).
+ * sparse inside the play area. Rejects steep slopes and road corridors, every
+ * spot inside an exclusion circle (buildings and wrecks), and the lake
+ * (water radius + 0.5).
  */
 export function scatterTrees(
   terrain: Terrain,
@@ -338,6 +339,7 @@ export function scatterTrees(
     const x = minX + rand() * spanX;
     const z = minZ + rand() * spanZ;
     if (isExcluded(x, z, exclusions)) continue;
+    if (terrain.isInLake(x, z, 0.5)) continue;
     const out = outsideAmount(x, z, terrain.halfW, terrain.halfH);
     if (out < 1.5) continue;
     if (out > MAX_OUTSIDE) continue;
@@ -355,6 +357,7 @@ export function scatterTrees(
     const x = minX + rand() * spanX;
     const z = minZ + rand() * spanZ;
     if (isExcluded(x, z, exclusions)) continue;
+    if (terrain.isInLake(x, z, 0.5)) continue;
     if (terrain.distanceToRoad(x, z) < 4.06) continue;
     if (terrain.normalAt(x, z)[1] < 0.8) continue;
     // Outside the play area bushes are always fine; inside, keep them sparse.

@@ -180,7 +180,8 @@ export interface GrassOptions {
 
 /**
  * Deterministic clump placement: random points in the extended play area,
- * skipping the dirt road and steep slopes. Each accepted point becomes a
+ * skipping the dirt road, steep slopes and the lake (water radius + 0.5),
+ * with sparser clumps on the damp shore ring. Each accepted point becomes a
  * translation * yaw * uniform-scale matrix, sunk 0.02 into the ground.
  */
 export function scatterGrass(
@@ -211,6 +212,11 @@ export function scatterGrass(
     const x = minX + rand() * (maxX - minX);
     const z = minZ + rand() * (maxZ - minZ);
     if (terrain.distanceToRoad(x, z) < 2.65) continue;
+    // No grass in the water (or the wet rim right at it)...
+    if (terrain.isInLake(x, z, 0.5)) continue;
+    // ...and sparser grass on the damp shore ring.
+    const damp = terrain.lakeDamp(x, z);
+    if (damp > 0 && rand() < damp * 0.8) continue;
     if (terrain.normalAt(x, z)[1] < 0.8) continue;
 
     position.set(x, terrain.heightAt(x, z) - 0.02, z);

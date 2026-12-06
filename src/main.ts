@@ -9,6 +9,7 @@ import { BuildPreview } from './render/buildPreview';
 import { Effects } from './render/effects';
 import { FrameGovernor } from './render/frameGovernor';
 import { windUniforms } from './render/vegetation/grass';
+import { waterUniforms } from './render/lake';
 import { BuildController } from './ui/buildController';
 import { Hud } from './ui/hud';
 import { PointerInput } from './ui/pointer';
@@ -205,6 +206,7 @@ async function start(): Promise<void> {
     preview.show(hoverTile ? controller.preview(hoverTile.x, hoverTile.y) : null, game.map);
     preview.showSelection(controller.selectedTower(), game.map);
     windUniforms.uTime.value = now / 1000;
+    waterUniforms.uTime.value = now / 1000;
     renderer.render(scene, camera);
     const scale = governor.sample(frameMs);
     if (scale !== null) applyScale(scale);

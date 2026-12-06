@@ -7,6 +7,8 @@ import { TILE, headingAt, tileToWorld } from './coords';
 import { Terrain, setActiveTerrain, groundHeight } from './terrain';
 import { ModelLibrary } from './models';
 import { DECOR_PADS, buildDecor } from './decor';
+import { getGroundTexture } from './groundTextures';
+import { createLakeWater } from './lake';
 import { createGrass } from './vegetation/grass';
 import { createTrees } from './vegetation/trees';
 import { diffIds } from './sync';
@@ -173,6 +175,8 @@ export class World {
     this.scene.add(createTrees(this.terrain, 5, DECOR_PADS));
     // Ruined buildings and wrecks on the hills around the fight.
     buildDecor(this.scene, this.terrain, this.models);
+    // Lake water surfaces (the bowls are carved in the terrain itself).
+    this.scene.add(createLakeWater(this.scene, this.terrain));
     this.buildSpawnMarker();
     this.buildBaseMarker();
   }
@@ -180,7 +184,8 @@ export class World {
   /**
    * One displaced plane covering the map plus a margin: vertex heights come
    * from the terrain, vertex colours paint grass, the dirt road and rock on
-   * steep slopes.
+   * steep slopes, and an `aLayers` attribute weights four ground texture
+   * layers (meadow, dry grass/soil, mud, forest floor) per vertex.
    */
   private buildTerrainMesh(): THREE.Mesh {
     const size = Math.max(this.map.width, this.map.height) * TILE + 140;
@@ -190,6 +195,7 @@ export class World {
 
     const pos = geo.attributes.position as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
+    const layers = new Float32Array(pos.count * 4);
     const c: [number, number, number] = [0, 0, 0];
 
     for (let i = 0; i < pos.count; i++) {
@@ -213,19 +219,120 @@ export class World {
       const d = this.terrain.distanceToRoad(x, z);
       mixColor(c, [0.22, 0.16, 0.09], 1 - smoothstep(1.8, 2.8, d));
 
+      // Large-scale patch field (features ~30 units across, so they read from
+      // the default camera): high values turn the meadow dry yellow-olive,
+      // low values lush dark green, instead of one flat green everywhere.
+      const patch = this.terrain.groundPatch(x, z);
+      const dry = smoothstep(0.6, 0.7, patch);
+      mixColor(c, [0.254, 0.254, 0.068], dry * 0.55);
+      const lush = 1 - smoothstep(0.48, 0.56, patch);
+      mixColor(c, [0.045, 0.103, 0.023], lush * 0.5);
+
+      // Damp, slightly darker ground on the narrow lake shore band and bed
+      // (x0.8 at the wettest, never near-black).
+      const damp = this.terrain.lakeDamp(x, z);
+      const dampShade = 1 - 0.2 * damp;
+      c[0] *= dampShade;
+      c[1] *= dampShade;
+      c[2] *= dampShade;
+
       colors[i * 3] = c[0];
       colors[i * 3 + 1] = c[1];
       colors[i * 3 + 2] = c[2];
+
+      // Ground layer weights, normalised to sum 1:
+      //  - large fbm patches turn meadow into dry grass/soil,
+      //  - a mud band hugs the road edge (the road itself keeps its dirt
+      //    vertex colour),
+      //  - the lake shore and bed get a slight muddy hint,
+      //  - the forest ring outside the play area gets dark forest floor.
+      const dryClaim = smoothstep(0.58, 0.8, patch) * 0.85 * (1 - damp);
+      const roadMud = (1 - smoothstep(3.2, 5.5, d)) * smoothstep(1.2, 2.4, d);
+      // The damp shore band only hints at mud (the near-black mud layer would
+      // swallow the "slightly darker meadow" look); the road keeps its mud.
+      const mudClaim = Math.min(1, roadMud + damp * 0.3) * 0.95;
+      const out = Math.hypot(
+        Math.max(0, Math.abs(x) - this.terrain.halfW),
+        Math.max(0, Math.abs(z) - this.terrain.halfH),
+      );
+      const forestClaim =
+        smoothstep(2, 5, out) *
+        (1 - smoothstep(12, 15, out)) *
+        0.85 *
+        (1 - damp) *
+        smoothstep(2.5, 4.5, d);
+      const meadowClaim = 1 - damp * 0.5;
+      const sum = meadowClaim + dryClaim + mudClaim + forestClaim;
+      layers[i * 4] = meadowClaim / sum;
+      layers[i * 4 + 1] = dryClaim / sum;
+      layers[i * 4 + 2] = mudClaim / sum;
+      layers[i * 4 + 3] = forestClaim / sum;
     }
 
     geo.computeVertexNormals();
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('aLayers', new THREE.BufferAttribute(layers, 4));
 
     const material = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 1,
       metalness: 0,
     });
+    // Ground detail: sample the 4-layer array texture at world-space UVs
+    // (one repeat per 4 units, plus a second, rotated and larger sample to
+    // break the tiling), blend by the per-vertex layer weights and multiply
+    // the vertex colour by the result. The texture stores each layer's colour
+    // divided by twice the meadow mean, so a pure-meadow patch reproduces the
+    // plain vertex colour exactly and the other layers tint it from there.
+    const groundTex = getGroundTexture();
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uGroundTex = { value: groundTex };
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+attribute vec4 aLayers;
+varying vec3 vGroundPos;
+varying vec4 vGroundLayers;`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+vGroundPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+vGroundLayers = aLayers;`,
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+uniform sampler2DArray uGroundTex;
+varying vec3 vGroundPos;
+varying vec4 vGroundLayers;
+// One UV set blended by the layer weights; rgb are ratios around the meadow
+// mean (the shader decodes them with * 2), a is the cavity height.
+vec4 groundDetail(vec2 uv) {
+  vec4 s = texture(uGroundTex, vec3(uv, 0.0)) * vGroundLayers.x
+         + texture(uGroundTex, vec3(uv, 1.0)) * vGroundLayers.y
+         + texture(uGroundTex, vec3(uv, 2.0)) * vGroundLayers.z
+         + texture(uGroundTex, vec3(uv, 3.0)) * vGroundLayers.w;
+  return vec4(s.rgb * 2.0, s.a);
+}`,
+        )
+        .replace(
+          '#include <color_fragment>',
+          `vec2 guvA = vGroundPos.xz * 0.25;
+vec2 guvB = mat2(0.825, -0.565, 0.565, 0.825) * vGroundPos.xz * 0.107 + vec2(37.1, 11.3);
+vec4 detA = groundDetail(guvA);
+vec4 detB = groundDetail(guvB);
+// Fade the detail contrast out with distance (on top of the texture's mip
+// chain) so far ground stays smooth instead of shimmering.
+float gFade = 1.0 - smoothstep(35.0, 80.0, length(cameraPosition - vGroundPos));
+vec3 detail = mix(vec3(1.0), mix(detA.rgb, detB.rgb, 0.45) * (0.85 + 0.3 * mix(detA.a, detB.a, 0.45)), gFade);
+#if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
+diffuseColor.rgb *= vColor.rgb * detail;
+#endif`,
+        );
+    };
     const ground = new THREE.Mesh(geo, material);
     ground.receiveShadow = true;
     ground.castShadow = false;

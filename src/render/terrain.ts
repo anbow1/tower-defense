@@ -1,6 +1,7 @@
 import { TILE, tileToWorld } from './coords';
 import { route } from '../logic/map';
 import type { GameMap } from '../logic/map';
+import { LAKES, LAKE_SHORE_BLEND, LAKE_WATER_DROP } from './lake';
 
 /** Clamped smoothstep: 0 at e0, 1 at e1, smooth in between. */
 function smoothstep(e0: number, e1: number, x: number): number {
@@ -70,6 +71,12 @@ export class Terrain {
   /** Precomputed pad levels: padY[i] = rawHeight at pad i's centre. */
   private readonly pads: TerrainPad[];
   private readonly padY: number[];
+  /** Shore level Y per lake: lowest un-carved ground just past the water. */
+  private readonly lakeShoreYs: number[];
+  /** Water surface Y per lake (shore - LAKE_WATER_DROP). */
+  private readonly lakeWaterYs: number[];
+  /** Bowl floor Y per lake (waterY - lake.depth). */
+  private readonly lakeBottomY: number[];
 
   constructor(map: GameMap, seed = 1337, pads: TerrainPad[] = []) {
     this.seed = seed;
@@ -102,6 +109,26 @@ export class Terrain {
     }
 
     this.road = pts;
+
+    // Shore level per lake: the lowest un-carved ground on a ring just past
+    // the water (r + 1.5), so the water never spills over the shore. The bowl
+    // profile reaches this level at the rim, and the bowl floor sits
+    // lake.depth below the water surface.
+    this.lakeShoreYs = LAKES.map((lake) => {
+      let shore = Infinity;
+      for (let k = 0; k < 24; k++) {
+        const a = (k / 24) * Math.PI * 2;
+        const h = this.groundHeightRaw(
+          lake.x + Math.cos(a) * (lake.r + 1.5),
+          lake.z + Math.sin(a) * (lake.r + 1.5),
+        );
+        if (h < shore) shore = h;
+      }
+      return shore;
+    });
+    this.lakeWaterYs = this.lakeShoreYs.map((y) => y - LAKE_WATER_DROP);
+    this.lakeBottomY = LAKES.map((lake, i) => this.lakeWaterYs[i]! - lake.depth);
+
     this.padY = pads.map((p) => this.rawHeight(p.x, p.z));
   }
 
@@ -162,8 +189,8 @@ export class Terrain {
     return this.distanceToRoad(wx, wz) < ROAD_HALF_WIDTH;
   }
 
-  /** Raw terrain height at (wx, wz) before any pads are applied. */
-  private rawHeight(wx: number, wz: number): number {
+  /** Ground height without lakes: fbm bumps, hills and the road corridor. */
+  private groundHeightRaw(wx: number, wz: number): number {
     const detail = this.fbm(wx * 0.08, wz * 0.08, 4);
     const low = this.fbm(wx * 0.03 + 100, wz * 0.03 + 100, 2);
     const base = detail * 0.35 + low * 0.25;
@@ -179,13 +206,55 @@ export class Terrain {
   }
 
   /**
+   * Raw terrain height at (wx, wz) before any pads are applied: the ground
+   * plus, per lake, one smooth bowl. Past r + LAKE_SHORE_BLEND the natural
+   * ground blends down (smoothstep, zero slope at both ends) to the shore
+   * level at the rim; from the rim the bowl profile descends smoothly to the
+   * floor at the centre. No terrace and no cliff: every piece is a smoothstep,
+   * and the lake sits on flat ground so the blends stay gentle. A small noise
+   * wobble keeps the rim from being a perfect circle; it vanishes at the
+   * centre (the floor must be exact there) and past the blend (the ground is
+   * untouched at two radii).
+   */
+  private rawHeight(wx: number, wz: number): number {
+    let h = this.groundHeightRaw(wx, wz);
+    for (let i = 0; i < LAKES.length; i++) {
+      const lake = LAKES[i];
+      const d = Math.hypot(wx - lake.x, wz - lake.z);
+      const env =
+        smoothstep(0, 1.5, d) *
+        (1 - smoothstep(lake.r + LAKE_SHORE_BLEND - 2, lake.r + LAKE_SHORE_BLEND, d));
+      const dd = d + this.noise(wx * 0.1 + 400, wz * 0.1 + 400) * 0.45 * env;
+      const shoreY = this.lakeShoreYs[i]!;
+      const bowlY =
+        this.lakeBottomY[i]! + (shoreY - this.lakeBottomY[i]!) * smoothstep(0, lake.r, dd);
+      const wo = 1 - smoothstep(lake.r, lake.r + LAKE_SHORE_BLEND, dd);
+      h += (bowlY - h) * wo;
+    }
+    return h;
+  }
+
+  /**
    * Terrain height in world units at (wx, wz). Deterministic for a seed.
    * Each pad levels the ground under a building towards its centre height.
    * Where pads overlap, the pad with the strongest mask wins (ties go to the
    * closer centre), so one pad never undoes another's flat footprint.
    */
   heightAt(wx: number, wz: number): number {
-    const raw = this.rawHeight(wx, wz);
+    return this.applyPads(wx, wz, this.rawHeight(wx, wz));
+  }
+
+  /**
+   * Terrain height without the lake bowls (pads still applied). The water
+   * level and the lake tests are derived from this; two radii from a lake
+   * centre it equals `heightAt` exactly.
+   */
+  heightWithoutLakes(wx: number, wz: number): number {
+    return this.applyPads(wx, wz, this.groundHeightRaw(wx, wz));
+  }
+
+  /** Blends `raw` towards the pad levels it falls under. */
+  private applyPads(wx: number, wz: number, raw: number): number {
     let bestM = 0;
     let bestY = raw;
     let bestD = Infinity;
@@ -200,6 +269,44 @@ export class Terrain {
       }
     }
     return raw * (1 - bestM) + bestY * bestM;
+  }
+
+  /** Water surface Y of lake `index` (see LAKES). */
+  lakeWaterY(index: number): number {
+    return this.lakeWaterYs[index];
+  }
+
+  /** True when (wx, wz) falls inside a lake disc, expanded by `margin`. */
+  isInLake(wx: number, wz: number, margin = 0): boolean {
+    for (const lake of LAKES) {
+      if (Math.hypot(wx - lake.x, wz - lake.z) < lake.r + margin) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Dampness 0..1 at (wx, wz): 1 on the lake bed and right at the shore,
+   * fading to 0 over a narrow band (~1.5 units) just past the water. Drives
+   * the slightly darker shore ground and the sparser grass on the shore ring.
+   */
+  lakeDamp(wx: number, wz: number): number {
+    let damp = 0;
+    for (const lake of LAKES) {
+      const d = Math.hypot(wx - lake.x, wz - lake.z);
+      const v = 1 - smoothstep(lake.r + 0.5, lake.r + 2, d);
+      if (v > damp) damp = v;
+    }
+    return damp;
+  }
+
+  /**
+   * Large-scale 0..1 field for ground patchiness: dry yellow-green meadow
+   * versus lush green, in patches ~30 world units across so they read from
+   * the default camera. Used for the terrain's vertex tints and layer weights.
+   */
+  groundPatch(wx: number, wz: number): number {
+    const n = this.fbm(wx * 0.03 + 700, wz * 0.03 + 700, 3) * 0.5 + 0.5;
+    return Math.min(1, Math.max(0, n));
   }
 
   /** Unit surface normal at (wx, wz) via central differences (x, y-up, z). */

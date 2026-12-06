@@ -56,9 +56,9 @@ export function decorGroundY(terrain: Terrain, p: DecorPlacement): number {
 
 /**
  * Scenery group ('decor') holding one clone per loaded layout entry. Placements
- * whose model failed to load are skipped silently, so the battlefield just
- * looks emptier instead of showing a placeholder. The group is added to
- * `scene` and returned.
+ * whose model failed to load, or that fall inside the lake, are skipped
+ * silently, so the battlefield just looks emptier instead of showing a
+ * placeholder. The group is added to `scene` and returned.
  */
 export function buildDecor(
   scene: THREE.Scene,
@@ -69,6 +69,8 @@ export function buildDecor(
   group.name = 'decor';
 
   for (const p of DECOR_LAYOUT) {
+    // Nothing is placed in the lake (water radius + 0.5).
+    if (terrain.isInLake(p.x, p.z, 0.5)) continue;
     const object = models.decor(p.key);
     if (!object) continue;
     object.position.set(p.x, decorGroundY(terrain, p), p.z);
