@@ -10,7 +10,7 @@ import {
 import type { GameEvents, GamePhase } from '../src/logic/game';
 import { ENEMIES } from '../src/logic/data';
 import { buildWave } from '../src/logic/waves';
-import { createEnemy } from '../src/logic/enemy';
+import { createEnemy, enemyLane, isHeavy } from '../src/logic/enemy';
 import type { Enemy } from '../src/logic/enemy';
 import { pathTiles } from '../src/logic/map';
 
@@ -100,6 +100,109 @@ describe('vehicle spacing', () => {
     for (let i = 0; i < 50; i++) game.update(0.1);
     expect(follower.distance).toBeGreaterThan(lead.distance);
   });
+});
+
+describe('the entrance', () => {
+  /** Gap two enemies of these kinds keep on the road. */
+  function gapOf(a: Enemy, b: Enemy): number {
+    return (ENEMIES[a.kind].length + ENEMIES[b.kind].length) / 2 + ENEMY_GAP;
+  }
+
+  /** True when `a` and `b` have to queue behind each other. */
+  function blocks(a: Enemy, b: Enemy): boolean {
+    if (isHeavy(a.kind) || isHeavy(b.kind)) return true;
+    return enemyLane(a.id, a.kind) === enemyLane(b.id, b.kind);
+  }
+
+  /** Run the wave to its end; returns the enemies that appeared, in order. */
+  function runWave(game: Game, maxSteps = 20_000, step = STEP): Enemy[] {
+    const spawned: Enemy[] = [];
+    let steps = 0;
+    while (game.phase === 'wave' && steps < maxSteps) {
+      spawned.push(...game.update(step).spawned);
+      steps++;
+    }
+    return spawned;
+  }
+
+  it('never lets two blocking enemies sit closer than their gap', () => {
+    // Wave 20 carries nine tiers, several of them heavy tanks.
+    const game = new Game();
+    // No towers: everything leaks, so the wave has to survive that.
+    game.lives = 1_000_000;
+    game.wave = MAX_WAVES - 1;
+    expect(game.startNextWave()).toBe(true);
+
+    let steps = 0;
+    while (game.phase === 'wave' && steps < 20_000) {
+      game.update(STEP);
+      steps++;
+      const alive = game.enemies.filter((enemy) => enemy.alive);
+      for (let i = 0; i < alive.length; i++) {
+        for (let j = i + 1; j < alive.length; j++) {
+          const a = alive[i];
+          const b = alive[j];
+          if (!blocks(a, b)) continue;
+          const gap = gapOf(a, b);
+          const closest = Math.abs(a.distance - b.distance);
+          expect(closest, `ids ${a.id} and ${b.id} at step ${steps}`).toBeGreaterThanOrEqual(
+            gap - 1e-9,
+          );
+        }
+      }
+    }
+    // The last wave ends the game instead of going back to building.
+    expect(game.phase).toBe('won');
+    expect(steps).toBeLessThan(20_000);
+  }, 120_000);
+
+  it('spawns every queued enemy, in the order the spawner emitted it', () => {
+    const game = new Game();
+    game.startNextWave();
+    const wave = buildWave(1);
+    const expected = wave.groups.flatMap((group) =>
+      Array.from({ length: group.count }, () => group.kind),
+    );
+
+    const spawned = runWave(game);
+
+    expect(spawned.map((enemy) => enemy.kind)).toEqual(expected);
+    expect(game.spawnQueue).toHaveLength(0);
+    expect(game.phase).toBe('building');
+  }, 60_000);
+
+  it('lets at most one enemy per lane onto the road per tick', () => {
+    const game = new Game();
+    game.lives = 1_000_000;
+    game.wave = MAX_WAVES - 1;
+    game.startNextWave();
+
+    let steps = 0;
+    let spawned = 0;
+    while (game.phase === 'wave' && steps < 20_000) {
+      const fresh = game.update(STEP).spawned;
+      const lanes = fresh.map((enemy) => enemyLane(enemy.id, enemy.kind));
+      expect(new Set(lanes).size).toBe(lanes.length);
+      spawned += fresh.length;
+      steps++;
+    }
+    expect(spawned).toBe(buildWave(MAX_WAVES).groups.reduce((sum, g) => sum + g.count, 0));
+  }, 120_000);
+
+  it('holds the wave open until the last queued enemy has appeared', () => {
+    const game = new Game();
+    game.startNextWave();
+    // Empty the field every tick: only the queue keeps the wave running.
+    let steps = 0;
+    let spawned = 0;
+    while (game.phase === 'wave' && steps < 20_000) {
+      spawned += game.update(STEP).spawned.length;
+      game.enemies = [];
+      steps++;
+    }
+    expect(spawned).toBe(buildWave(1).groups.reduce((sum, g) => sum + g.count, 0));
+    expect(game.phase).toBe('building');
+  }, 60_000);
 });
 
 describe('Game', () => {

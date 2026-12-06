@@ -16,7 +16,7 @@ import { DEFAULT_MAP } from './map';
 import type { GameMap } from './map';
 import { ROCKET_RADIUS, StrikeSystem, strikeKills } from './strike';
 import type { StrikeEvent } from './strike';
-import type { TowerKind } from './types';
+import type { EnemyKind, TowerKind } from './types';
 import { buildWave, WaveSpawner } from './waves';
 
 export type GamePhase = 'building' | 'wave' | 'won' | 'lost';
@@ -51,13 +51,27 @@ export const MAX_STEP = 0.25;
 export const ENEMY_GAP = 0.3;
 
 /**
+ * True when an enemy of `kind` driving in lane `lane` has to queue behind
+ * `other`: same lane, or one of them is a heavy vehicle whose middle lane
+ * overlaps the side lanes.
+ */
+function blocksLane(kind: EnemyKind, lane: number, other: Enemy): boolean {
+  if (isHeavy(kind) || isHeavy(other.kind)) return true;
+  return lane === enemyLane(other.id, other.kind);
+}
+
+/**
  * True when `a` and `b` have to queue behind each other: they drive in the
  * same lane, or one of them is a heavy vehicle whose middle lane overlaps the
  * side lanes.
  */
 function blocksPath(a: Enemy, b: Enemy): boolean {
-  if (isHeavy(a.kind) || isHeavy(b.kind)) return true;
-  return enemyLane(a.id, a.kind) === enemyLane(b.id, b.kind);
+  return blocksLane(a.kind, enemyLane(a.id, a.kind), b);
+}
+
+/** Bumper-to-bumper distance an enemy of `kind` keeps behind `other`. */
+function gapBetween(kind: EnemyKind, other: Enemy): number {
+  return (ENEMIES[kind].length + ENEMIES[other.kind].length) / 2 + ENEMY_GAP;
 }
 
 /**
@@ -78,7 +92,7 @@ export function enforceSpacing(enemies: Enemy[], beforeMove: Map<number, number>
     for (let j = i - 1; j >= 0; j--) {
       const leader = order[j];
       if (!blocksPath(follower, leader)) continue;
-      const gap = (ENEMIES[follower.kind].length + ENEMIES[leader.kind].length) / 2 + ENEMY_GAP;
+      const gap = gapBetween(follower.kind, leader);
       const allowed = leader.distance - gap;
       if (follower.distance <= allowed) break;
       const floor = beforeMove.get(follower.id) ?? follower.distance;
@@ -114,6 +128,13 @@ export class Game {
 
   /** Alive enemies currently on the field. */
   enemies: Enemy[] = [];
+  /**
+   * Kinds the wave scheduler has already emitted but that have not appeared on
+   * the map yet, in emit order. An enemy only shows up once the entrance has
+   * room for it, so the wave walks onto the road instead of piling up at the
+   * spawn point.
+   */
+  spawnQueue: EnemyKind[] = [];
   lives: number = START_LIVES;
   /** The last wave number that was started. */
   wave: number = 0;
@@ -140,6 +161,7 @@ export class Game {
     const wave = buildWave(this.wave);
     this.hpMultiplier = wave.hpMultiplier;
     this.spawner = new WaveSpawner(wave);
+    this.spawnQueue = [];
     this.phase = 'wave';
     // Every squad is rearmed for the new wave.
     this.buildings.reloadBazookas();
@@ -163,13 +185,10 @@ export class Game {
 
     const events = emptyEvents();
 
-    // 1. Spawn whatever the wave scheduler emitted.
+    // 1. Queue whatever the wave scheduler emitted. The enemies themselves
+    // appear in step 2c, once the entrance has room for them.
     if (this.spawner) {
-      for (const kind of this.spawner.update(step)) {
-        const enemy = createEnemy(this.nextId++, kind, this.hpMultiplier);
-        this.enemies.push(enemy);
-        events.spawned.push(enemy);
-      }
+      for (const kind of this.spawner.update(step)) this.spawnQueue.push(kind);
     }
 
     // 2. Move everyone that is still alive; count the leaks.
@@ -187,6 +206,21 @@ export class Game {
 
     // 2b. Hold the ones that caught up behind the ones in front of them.
     enforceSpacing(this.enemies, beforeMove);
+
+    // 2c. Let the queued enemies onto the road, but only where there is room
+    // for them: one per lane per tick, and never in front of the queue.
+    const lanesTaken = new Set<number>();
+    while (this.spawnQueue.length > 0) {
+      const kind = this.spawnQueue[0];
+      // The id this enemy is about to receive decides its lane.
+      const lane = enemyLane(this.nextId, kind);
+      if (lanesTaken.has(lane) || !this.entranceFree(lane, kind)) break;
+      this.spawnQueue.shift();
+      lanesTaken.add(lane);
+      const enemy = createEnemy(this.nextId++, kind, this.hpMultiplier);
+      this.enemies.push(enemy);
+      events.spawned.push(enemy);
+    }
 
     // 3. Towers fire; every kill pays the wallet and the score.
     const { shots, kills, bazookaShots } = updateTowers(this.buildings, this.enemies, this.map, step);
@@ -220,7 +254,7 @@ export class Game {
       this.phase = 'lost';
       return events;
     }
-    if (this.spawner?.finished && this.enemies.length === 0) {
+    if (this.spawner?.finished && this.spawnQueue.length === 0 && this.enemies.length === 0) {
       const bonus = WAVE_CLEAR_BONUS_BASE + 5 * this.wave;
       this.wallet.earn(bonus);
       this.score.add(bonus);
@@ -229,6 +263,20 @@ export class Game {
     }
 
     return events;
+  }
+
+  /**
+   * True when an enemy of `kind` that would drive in lane `lane` can appear at
+   * the start of the road: it enters at distance 0, so nothing that would
+   * block it may sit closer than their bumper-to-bumper gap.
+   */
+  private entranceFree(lane: number, kind: EnemyKind): boolean {
+    for (const other of this.enemies) {
+      if (!other.alive) continue;
+      if (!blocksLane(kind, lane, other)) continue;
+      if (other.distance < gapBetween(kind, other)) return false;
+    }
+    return true;
   }
 
   /**

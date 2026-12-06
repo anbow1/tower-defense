@@ -62,12 +62,35 @@ describe('buildWave', () => {
     expect(waveEnemyKinds(wave).has('mediumTank')).toBe(false);
   });
 
-  it('motorcycles in wave 3 have delay 4', () => {
+  it('motorcycles in wave 3 start after the infantry group has finished', () => {
     const wave = buildWave(3);
     const moto = wave.groups.find((g) => g.kind === 'motorcycle');
     expect(moto).toBeDefined();
     expect(moto?.count).toBe(Math.ceil(3 / 2));
-    expect(moto?.delay).toBe(4);
+    // Six infantry at one every 1.4s, then a two second pause.
+    expect(moto?.delay).toBeCloseTo(6 * 1.4 + 2);
+  });
+
+  it('starts every group only after the previous one is done spawning', () => {
+    for (const n of [1, 3, 7, 13, 20]) {
+      const groups = buildWave(n).groups;
+      expect(groups[0].delay).toBe(0);
+      for (let i = 1; i < groups.length; i++) {
+        const previous = groups[i - 1];
+        expect(groups[i].delay).toBeCloseTo(previous.delay + previous.count * previous.interval + 2);
+      }
+    }
+  });
+
+  it('never lets two groups emit at the same time', () => {
+    for (const n of [5, 11, 20]) {
+      const wave = buildWave(n);
+      for (let i = 1; i < wave.groups.length; i++) {
+        const previous = wave.groups[i - 1];
+        const lastOfPrevious = previous.delay + (previous.count - 1) * previous.interval;
+        expect(wave.groups[i].delay).toBeGreaterThan(lastOfPrevious);
+      }
+    }
   });
 
   it.each(Object.entries(FIRST_WAVE))('%s first appears in wave %i', (kind, firstWave) => {

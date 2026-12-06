@@ -65,16 +65,20 @@ export function buildWave(n: number): Wave {
     throw new RangeError(`wave number must be an integer >= 1, got ${n}`);
   }
   const groups: SpawnGroup[] = [];
-  TIERS.forEach((tier, index) => {
-    if (n < tier.firstWave) return;
+  for (const tier of TIERS) {
+    if (n < tier.firstWave) continue;
+    const count = tierCount(tier.kind, n);
+    const previous = groups[groups.length - 1];
     groups.push({
       kind: tier.kind,
-      count: tierCount(tier.kind, n),
-      // Heavier tiers start later and spawn slower; infantry starts at 0.
-      delay: index === 0 ? 0 : index * 3 + 1,
+      count,
+      // Infantry starts at 0; every heavier tier starts two seconds after the
+      // group in front of it has emitted its last enemy, so the groups do not
+      // overlap and the road fills up group by group.
+      delay: previous ? previous.delay + previous.count * previous.interval + 2 : 0,
       interval: tier.interval,
     });
-  });
+  }
   return { number: n, groups, hpMultiplier: 1 + 0.1 * (n - 1) };
 }
 
