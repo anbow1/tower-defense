@@ -1,5 +1,6 @@
-// Build every model by running each tools/blender/*.py (except common.py)
-// headless in Blender. Usage: npm run models  (or BLENDER=/path/to/blender).
+// Build every model by running each tools/blender/*.py (except the shared
+// common*.py helpers) headless in Blender. Usage: npm run models
+// (or BLENDER=/path/to/blender).
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
@@ -11,7 +12,7 @@ const blender =
   'C:/Program Files/Blender Foundation/Blender 5.2/blender.exe';
 
 const scripts = readdirSync(here)
-  .filter((f) => f.endsWith('.py') && f !== 'common.py')
+  .filter((f) => f.endsWith('.py') && !f.startsWith('common'))
   .sort();
 
 let failed = 0;

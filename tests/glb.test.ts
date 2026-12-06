@@ -3,7 +3,19 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { readGlb, isDescendant } from './helpers/glb';
 
-const KINDS = ['infantry', 'halftrack', 'motorcycle', 'artillery'];
+const KINDS = [
+  'infantry',
+  'halftrack',
+  'motorcycle',
+  'artillery',
+  'lightTank',
+  'mediumTank',
+  'tiger',
+  'kingTiger',
+  'maus',
+];
+
+const TANKS = ['lightTank', 'mediumTank', 'tiger', 'kingTiger', 'maus'];
 
 describe('generated glb models', () => {
   for (const kind of KINDS) {
@@ -36,13 +48,22 @@ describe('generated glb models', () => {
 });
 
 describe('gun mounts', () => {
-  for (const kind of ['halftrack', 'artillery']) {
+  for (const kind of ['halftrack', 'artillery', ...TANKS]) {
     it(`${kind} has turret and barrel nodes with barrel under turret`, () => {
       const gltf = readGlb(path.join('public', 'models', `${kind}.glb`));
       const names = (gltf.nodes ?? []).map((n: any) => n.name);
       expect(names).toContain('turret');
       expect(names).toContain('barrel');
       expect(isDescendant(gltf, 'turret', 'barrel')).toBe(true);
+    });
+  }
+});
+
+describe('tanks', () => {
+  for (const kind of TANKS) {
+    it(`${kind}.glb has at least 3 meshes`, () => {
+      const gltf = readGlb(path.join('public', 'models', `${kind}.glb`));
+      expect((gltf.meshes ?? []).length).toBeGreaterThanOrEqual(3);
     });
   }
 });
