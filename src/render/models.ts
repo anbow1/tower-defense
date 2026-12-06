@@ -2,7 +2,12 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { EnemyKind, TowerKind } from '../logic/types';
-import { createEnemyPlaceholder, createTowerPlaceholder, createWirePlaceholder } from './placeholders';
+import {
+  createEnemyPlaceholder,
+  createTowerPlaceholder,
+  createWirePlaceholder,
+  createWallPlaceholder,
+} from './placeholders';
 
 /** Every enemy kind that has a real model. */
 export const ENEMY_KINDS: EnemyKind[] = [
@@ -122,6 +127,11 @@ export class ModelLibrary {
   /** A copy of the barbed wire model, or its placeholder. */
   wire(): THREE.Object3D {
     return this.instantiate('wire', createWirePlaceholder);
+  }
+
+  /** A copy of the sandbag wall model, or its placeholder. */
+  wall(): THREE.Object3D {
+    return this.instantiate('wall_sandbag', createWallPlaceholder);
   }
 
   /**

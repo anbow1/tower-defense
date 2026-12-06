@@ -10,7 +10,7 @@ import {
   createEnemyPlaceholder,
   createTowerPlaceholder,
 } from '../src/render/placeholders';
-import { World, laneOffset } from '../src/render/world';
+import { World, laneOffset, wallTransform } from '../src/render/world';
 
 const ENEMY_KINDS = Object.keys(ENEMIES) as EnemyKind[];
 const TANK_KINDS: EnemyKind[] = ['lightTank', 'mediumTank', 'tiger', 'kingTiger', 'maus'];
@@ -77,6 +77,24 @@ describe('laneOffset', () => {
         expect(laneOffset(id, kind), `${kind} id ${id}`).toBe(0);
       }
     }
+  });
+});
+
+describe('wallTransform', () => {
+  it('puts N of (3, 5) on the north edge midpoint, unrotated', () => {
+    expect(wallTransform({ x: 3, y: 5, side: 'N' })).toEqual({
+      tileX: 3,
+      tileY: 4.5,
+      rotationY: 0,
+    });
+  });
+
+  it('puts W of (3, 5) on the west edge midpoint, rotated 90 degrees', () => {
+    expect(wallTransform({ x: 3, y: 5, side: 'W' })).toEqual({
+      tileX: 2.5,
+      tileY: 5,
+      rotationY: Math.PI / 2,
+    });
   });
 });
 
@@ -156,6 +174,80 @@ describe('World', () => {
     expect(game.repairTower(tower!)).toBe(true);
     world.sync();
     group.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (m && !Array.isArray(m)) expect(originalMats.has(m)).toBe(true);
+    });
+  });
+
+  it('syncs walls in and out on their tile edges', () => {
+    const scene = new THREE.Scene();
+    const game = new Game();
+    const world = new World(scene, game);
+    const before = scene.children.length;
+
+    const wall = game.buildWall(2, 8, 'N');
+    expect(wall).not.toBeNull();
+    world.sync();
+    const obj = scene.children.find((c) => c.name === 'wall_sandbag');
+    expect(obj).toBeDefined();
+    // The model sits on the north edge midpoint of tile (2, 8), sunk a bit.
+    const mid = tileToWorld(2, 7.5, DEFAULT_MAP);
+    expect(obj!.position.x).toBeCloseTo(mid.x);
+    expect(obj!.position.z).toBeCloseTo(mid.z);
+    expect(obj!.position.y).toBeCloseTo(mid.y - 0.05);
+    expect(obj!.rotation.y).toBe(0);
+
+    const west = game.buildWall(3, 8, 'W');
+    expect(west).not.toBeNull();
+    world.sync();
+    const westObj = scene.children.filter((c) => c.name === 'wall_sandbag')[1];
+    const westMid = tileToWorld(2.5, 8, DEFAULT_MAP);
+    expect(westObj.position.x).toBeCloseTo(westMid.x);
+    expect(westObj.position.z).toBeCloseTo(westMid.z);
+    expect(westObj.rotation.y).toBeCloseTo(Math.PI / 2);
+
+    game.sellWall(wall!);
+    game.sellWall(west!);
+    world.sync();
+    expect(scene.children.length).toBe(before);
+  });
+
+  it('shows rubble for destroyed walls and restores them on repair', () => {
+    const scene = new THREE.Scene();
+    const game = new Game();
+    const world = new World(scene, game);
+    const wall = game.buildWall(2, 8, 'N');
+    expect(wall).not.toBeNull();
+    world.sync();
+    const obj = scene.children.find((c) => c.name === 'wall_sandbag')!;
+
+    const originalMats = new Set<THREE.Material>();
+    obj.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (m && !Array.isArray(m)) originalMats.add(m);
+    });
+    expect(originalMats.size).toBeGreaterThan(0);
+
+    game.buildings.damageWall(wall!, wall!.maxHp);
+    world.sync();
+    // Rubble: flattened, spread wider, darkened.
+    expect(obj.scale.x).toBe(1);
+    expect(obj.scale.y).toBeCloseTo(0.3);
+    expect(obj.scale.z).toBeCloseTo(1.25);
+    let hasBurnt = false;
+    obj.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (m && !Array.isArray(m) && !originalMats.has(m)) hasBurnt = true;
+    });
+    expect(hasBurnt).toBe(true);
+
+    game.wallet.earn(10000);
+    expect(game.repairWall(wall!)).toBe(true);
+    world.sync();
+    expect(obj.scale.x).toBe(1);
+    expect(obj.scale.y).toBe(1);
+    expect(obj.scale.z).toBe(1);
+    obj.traverse((o) => {
       const m = (o as THREE.Mesh).material;
       if (m && !Array.isArray(m)) expect(originalMats.has(m)).toBe(true);
     });

@@ -26,6 +26,7 @@ const M = {
   gold: mat(0xd4af37),
   post: mat(0x3a3226),
   wire: mat(0x9a9a9a),
+  wall: mat(0x77736b),
 };
 
 function box(
@@ -221,6 +222,22 @@ export function createTowerPlaceholder(kind: TowerKind, level: number): THREE.Gr
     g.add(box(M.gold, 0.12, 0.12, 0.12, 0.42, 0.36, z));
   }
 
+  return g;
+}
+
+// ---------------------------------------------------------------------------
+// Sandbag wall
+// ---------------------------------------------------------------------------
+
+/**
+ * Sandbag wall placeholder: one gray box, 2 world units long along X (exactly
+ * one tile edge), 0.35 deep and 0.55 tall, standing on y = 0. The world
+ * rotates it 90 degrees for walls on west-facing edges.
+ */
+export function createWallPlaceholder(): THREE.Group {
+  const g = new THREE.Group();
+  g.name = 'wall_sandbag';
+  g.add(box(M.wall, 2.0, 0.55, 0.35, 0, 0.275, 0));
   return g;
 }
 

@@ -70,6 +70,25 @@ export function laneOffset(id: number, kind: EnemyKind): number {
   return LANE_OFFSETS[enemyLane(id, kind)];
 }
 
+/**
+ * Where a sandbag wall stands: the tile-space midpoint of its edge and the
+ * yaw that lays the wall model (2 world units along local X, one tile edge)
+ * on that edge. 'N' of (x, y) is the edge running east-west at y - 0.5
+ * (midpoint (x, y - 0.5), yaw 0); 'W' is the edge running north-south at
+ * x - 0.5 (midpoint (x - 0.5, y), yaw 90 degrees).
+ */
+export function wallTransform(wall: { x: number; y: number; side: 'N' | 'W' }): {
+  tileX: number;
+  tileY: number;
+  rotationY: number;
+} {
+  if (wall.side === 'N') return { tileX: wall.x, tileY: wall.y - 0.5, rotationY: 0 };
+  return { tileX: wall.x - 0.5, tileY: wall.y, rotationY: Math.PI / 2 };
+}
+
+/** How far a wall sinks into the ground, world units. */
+const WALL_SINK = 0.05;
+
 // Enemy health bars: a dark background plane and a coloured foreground plane
 // whose origin sits on the left edge, so scaling x drains it to the right.
 const BAR_WIDTH = 1.2;
@@ -232,6 +251,8 @@ export class World {
   }[] = [];
   private readonly towers = new Map<number, TowerEntry>();
   private readonly wires = new Map<number, THREE.Object3D>();
+  /** Sandbag walls, keyed by wall id; `destroyed` tracks the last drawn look. */
+  private readonly walls = new Map<number, { object: THREE.Object3D; destroyed: boolean }>();
   private readonly healthBars = new Map<number, HealthBar>();
   private readonly towerHealthBars = new Map<number, HealthBar>();
   /** One burnt clone per original material, created lazily. */
@@ -470,6 +491,7 @@ diffuseColor.rgb *= vColor.rgb * detail;
     this.syncEnemies();
     this.syncTowers();
     this.syncWires();
+    this.syncWalls();
   }
 
   /** Remember which enemies died this frame, so `sync` plays their death. */
@@ -914,5 +936,66 @@ diffuseColor.rgb *= vColor.rgb * detail;
   /** True when the path runs north-south through tile (x, y). */
   private isVerticalPath(x: number, y: number): boolean {
     return this.pathSet.has(`${x},${y - 1}`) || this.pathSet.has(`${x},${y + 1}`);
+  }
+
+  private syncWalls(): void {
+    const current = this.game.buildings.walls;
+    const { removed } = diffIds(
+      this.walls.keys(),
+      current.map((w) => w.id),
+    );
+    for (const id of removed) {
+      const entry = this.walls.get(id);
+      if (entry) this.scene.remove(entry.object);
+      this.walls.delete(id);
+    }
+    for (const wall of current) {
+      let entry = this.walls.get(wall.id);
+      if (!entry) {
+        const object = this.models.wall();
+        // Match the shadow flags loaded models get from the loader, so the
+        // placeholder fallback casts and receives shadows too.
+        object.traverse((child) => {
+          if ((child as THREE.Mesh).isMesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+          }
+        });
+        this.scene.add(object);
+        entry = { object, destroyed: false };
+        this.walls.set(wall.id, entry);
+      }
+      if (entry.destroyed !== wall.destroyed) {
+        entry.destroyed = wall.destroyed;
+        if (wall.destroyed) this.applyWallRubble(entry);
+        else this.restoreWallLook(entry);
+      }
+      const t = wallTransform(wall);
+      const w = tileToWorld(t.tileX, t.tileY, this.map);
+      entry.object.position.set(w.x, w.y - WALL_SINK, w.z);
+      entry.object.rotation.y = t.rotationY;
+    }
+  }
+
+  /** Flatten and darken a destroyed wall into rubble; runs only on the change. */
+  private applyWallRubble(entry: { object: THREE.Object3D }): void {
+    entry.object.traverse((child) => {
+      const m = child as THREE.Mesh;
+      if (!(m as THREE.Mesh).isMesh) return;
+      if (!m.userData.originalMaterial) m.userData.originalMaterial = m.material;
+      m.material = this.burntMaterial(m.userData.originalMaterial as THREE.Material);
+    });
+    entry.object.scale.set(1, 0.3, 1.25);
+  }
+
+  /** Put a repaired wall's original materials and full size back. */
+  private restoreWallLook(entry: { object: THREE.Object3D }): void {
+    entry.object.traverse((child) => {
+      const m = child as THREE.Mesh;
+      if (!(m as THREE.Mesh).isMesh) return;
+      const original = m.userData.originalMaterial as THREE.Material | undefined;
+      if (original) m.material = original;
+    });
+    entry.object.scale.set(1, 1, 1);
   }
 }
