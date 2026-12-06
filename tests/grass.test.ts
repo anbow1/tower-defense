@@ -40,11 +40,11 @@ describe('scatterGrass', () => {
     expect(a[0].elements).toEqual(b[0].elements);
   });
 
-  it('never places a clump within 1.25 of the road', () => {
+  it('never places a clump within 1.9 of the road', () => {
     const matrices = scatterGrass(terrain, { count: 2000 });
     for (const matrix of matrices) {
       const e = matrix.elements;
-      expect(terrain.distanceToRoad(e[12], e[14])).toBeGreaterThanOrEqual(1.25);
+      expect(terrain.distanceToRoad(e[12], e[14])).toBeGreaterThanOrEqual(1.9);
     }
   });
 });

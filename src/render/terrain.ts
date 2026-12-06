@@ -139,7 +139,7 @@ export class Terrain {
 
   /** True when the point is on the road corridor. */
   isRoad(wx: number, wz: number): boolean {
-    return this.distanceToRoad(wx, wz) < 1.0;
+    return this.distanceToRoad(wx, wz) < 1.6;
   }
 
   /** Terrain height in world units at (wx, wz). Deterministic for a seed. */
@@ -154,7 +154,7 @@ export class Terrain {
 
     const r = this.distanceToRoad(wx, wz);
     const roadLevel = low * 0.25 - 0.08;
-    const mask = 1 - smoothstep(0.9 + out * 0.15, 2.2 + out * 0.9, r);
+    const mask = 1 - smoothstep(1.6 + out * 0.15, 2.9 + out * 0.9, r);
     return h * (1 - mask) + roadLevel * mask;
   }
 

@@ -209,7 +209,7 @@ export function scatterGrass(
   ) {
     const x = minX + rand() * (maxX - minX);
     const z = minZ + rand() * (maxZ - minZ);
-    if (terrain.distanceToRoad(x, z) < 1.25) continue;
+    if (terrain.distanceToRoad(x, z) < 1.9) continue;
     if (terrain.normalAt(x, z)[1] < 0.8) continue;
 
     position.set(x, terrain.heightAt(x, z) - 0.02, z);

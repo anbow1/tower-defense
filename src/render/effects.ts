@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { GameEvents } from '../logic/game';
-import type { KillEvent, ShotEvent } from '../logic/combat';
+import type { EnemyShotEvent, KillEvent, ShotEvent, TowerDestroyedEvent } from '../logic/combat';
+import type { EnemyKind } from '../logic/types';
 import type { GameMap } from '../logic/map';
 import { TILE, tileToWorld } from './coords';
 import { groundHeight } from './terrain';
@@ -52,6 +53,16 @@ export class Effects {
     this.map = map;
   }
 
+  /** Enemy kinds whose shots are light (small tracer, no shell smoke). */
+  private static readonly LIGHT_ENEMY_KINDS: ReadonlySet<EnemyKind> = new Set<EnemyKind>([
+    'infantry',
+    'motorcycle',
+    'halftrack',
+  ]);
+
+  // Timers for the burning-wreck effect, advanced inside update(dt).
+  private burningTimers = new Map<number, { smoke: number; fire: number }>();
+
   // ---------------------------------------------------------------------------
   // Public API
   // ---------------------------------------------------------------------------
@@ -64,6 +75,12 @@ export class Effects {
     }
     for (const kill of events.kills) {
       this.spawnKill(kill);
+    }
+    for (const shot of events.enemyShots) {
+      this.spawnEnemyShot(shot);
+    }
+    for (const destroyed of events.towersDestroyed) {
+      this.spawnTowerDestroyed(destroyed);
     }
   }
 
@@ -80,6 +97,54 @@ export class Effects {
 
     for (const entry of this.pool.items) {
       entry.item.animate?.(entry.age, entry.life);
+    }
+
+    this.advanceBurning(dt);
+  }
+
+  /**
+   * Keep the burning-wreck effect in sync with the set of destroyed towers.
+   * While an id stays in `positions`, dark smoke and small fire puffs keep
+   * spawning at its position; ids that leave stop.
+   */
+  syncBurning(positions: Map<number, THREE.Vector3>): void {
+    for (const id of [...this.burningTimers.keys()]) {
+      if (!positions.has(id)) {
+        this.burningTimers.delete(id);
+        this.burningPositions.delete(id);
+      }
+    }
+    for (const [id, pos] of positions) {
+      if (!this.burningTimers.has(id)) {
+        this.burningTimers.set(id, { smoke: 0, fire: 0 });
+        this.burningPositions.set(id, new THREE.Vector3());
+      }
+      this.burningPositions.get(id)!.copy(pos);
+    }
+  }
+
+  private readonly burningPositions = new Map<number, THREE.Vector3>();
+
+  private advanceBurning(dt: number): void {
+    const SMOKE_INTERVAL = 0.3;
+    const FIRE_INTERVAL = 0.15;
+    for (const [id, timers] of this.burningTimers) {
+      const pos = this.burningPositions.get(id);
+      if (!pos) continue;
+      timers.smoke += dt;
+      timers.fire += dt;
+      if (timers.smoke >= SMOKE_INTERVAL) {
+        timers.smoke -= SMOKE_INTERVAL;
+        const p = pos.clone();
+        p.y += 0.5;
+        this.spawnPuff(p, 0x222222, 0.2, 0.8, 2.5, 3);
+      }
+      if (timers.fire >= FIRE_INTERVAL) {
+        timers.fire -= FIRE_INTERVAL;
+        const p = pos.clone();
+        p.y += 0.4;
+        this.spawnPuff(p, 0xff6622, 0.15, 0.3, 0.35, 0.2);
+      }
     }
   }
 
@@ -191,6 +256,76 @@ export class Effects {
     }
   }
 
+  /** An enemy firing at a tower: light tracer or heavy shell + explosion. */
+  private spawnEnemyShot(shot: EnemyShotEvent): void {
+    const from = tileToWorld(shot.from.x, shot.from.y, this.map);
+    const to = tileToWorld(shot.to.x, shot.to.y, this.map);
+    const isLight = Effects.LIGHT_ENEMY_KINDS.has(shot.enemyKind);
+    const start = from.clone();
+    start.y += isLight ? 0.8 : 1.2;
+    const end = to.clone();
+    end.y += 0.8;
+
+    const dir = end.clone().sub(start);
+    const len = dir.length();
+
+    if (isLight) {
+      // Thin, fast reddish-orange tracer plus a small dust puff at the tower.
+      const tracerMat = fadeMat(0xff8844);
+      const tracer = new THREE.Mesh(BOX_GEO, tracerMat);
+      tracer.scale.set(0.03, 0.03, Math.max(len, 0.001));
+      tracer.position.copy(start).add(end).multiplyScalar(0.5);
+      if (len > 0.0001) tracer.quaternion.setFromUnitVectors(Z_AXIS, dir.clone().normalize());
+      this.scene.add(tracer);
+
+      this.add(
+        {
+          objects: [tracer],
+          animate: (age, l) => {
+            tracerMat.opacity = Math.max(0, 1 - age / l);
+          },
+        },
+        0.08,
+      );
+
+      const p = end.clone();
+      p.y += 0.15;
+      this.spawnPuff(p, 0x8a7a5a, 0.06, 0.3, 0.3, 0.15);
+      return;
+    }
+
+    // Heavy weapon: muzzle smoke at the enemy, shell tracer, small impact.
+    const muzzle = from.clone();
+    muzzle.y += 1.0;
+    this.spawnPuff(muzzle, 0x999999, 0.12, 0.5, 0.5, 0.4);
+
+    const tracerMat = fadeMat(0xffaa55);
+    const tracer = new THREE.Mesh(BOX_GEO, tracerMat);
+    tracer.scale.set(0.05, 0.05, Math.max(len, 0.001));
+    tracer.position.copy(start).add(end).multiplyScalar(0.5);
+    if (len > 0.0001) tracer.quaternion.setFromUnitVectors(Z_AXIS, dir.clone().normalize());
+    this.scene.add(tracer);
+
+    this.add(
+      {
+        objects: [tracer],
+        animate: (age, l) => {
+          tracerMat.opacity = Math.max(0, 1 - age / l);
+        },
+      },
+      0.15,
+    );
+
+    this.spawnExplosion(end, 0.5, false, false);
+  }
+
+  /** A tower was destroyed: big explosion plus a burning wreck. */
+  private spawnTowerDestroyed(destroyed: TowerDestroyedEvent): void {
+    const pos = tileToWorld(destroyed.x, destroyed.y, this.map);
+    this.spawnExplosion(pos, 1.5, true, true);
+    this.spawnWreck(pos);
+  }
+
   /** Mortar / howitzer: muzzle smoke now, explosion after a flight delay. */
   private spawnSplash(shot: ShotEvent, from: THREE.Vector3, to: THREE.Vector3): void {
     const isHowitzer = shot.towerKind === 'howitzer';
@@ -211,8 +346,13 @@ export class Effects {
     );
   }
 
-  /** Fireball, rising smoke, scorch decal and (howitzer only) a light flash. */
-  private spawnExplosion(pos: THREE.Vector3, splashRadius: number, withLight: boolean): void {
+  /** Fireball, rising smoke, scorch decal and a light flash (all optional). */
+  private spawnExplosion(
+    pos: THREE.Vector3,
+    splashRadius: number,
+    withLight: boolean,
+    withScorch = true,
+  ): void {
     const center = pos.clone();
     center.y += 0.3;
     const maxScale = splashRadius * TILE * 0.6;
@@ -270,24 +410,26 @@ export class Effects {
     );
 
     // Scorch decal burned into the ground.
-    const scorchMat = fadeMat(0x111111, 0.8);
-    scorchMat.polygonOffset = true;
-    scorchMat.polygonOffsetFactor = -2;
-    scorchMat.polygonOffsetUnits = -2;
-    const scorch = new THREE.Mesh(CIRCLE_GEO, scorchMat);
-    scorch.rotation.x = -Math.PI / 2;
-    scorch.position.set(pos.x, groundHeight(pos.x, pos.z) + 0.04, pos.z);
-    scorch.scale.setScalar(splashRadius * TILE * 0.8);
-    this.scene.add(scorch);
-    this.add(
-      {
-        objects: [scorch],
-        animate: (age, l) => {
-          scorchMat.opacity = Math.max(0, 0.8 * (1 - age / l));
+    if (withScorch) {
+      const scorchMat = fadeMat(0x111111, 0.8);
+      scorchMat.polygonOffset = true;
+      scorchMat.polygonOffsetFactor = -2;
+      scorchMat.polygonOffsetUnits = -2;
+      const scorch = new THREE.Mesh(CIRCLE_GEO, scorchMat);
+      scorch.rotation.x = -Math.PI / 2;
+      scorch.position.set(pos.x, groundHeight(pos.x, pos.z) + 0.04, pos.z);
+      scorch.scale.setScalar(splashRadius * TILE * 0.8);
+      this.scene.add(scorch);
+      this.add(
+        {
+          objects: [scorch],
+          animate: (age, l) => {
+            scorchMat.opacity = Math.max(0, 0.8 * (1 - age / l));
+          },
         },
-      },
-      8,
-    );
+        8,
+      );
+    }
   }
 
   private spawnKill(kill: KillEvent): void {

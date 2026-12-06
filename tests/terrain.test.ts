@@ -101,10 +101,10 @@ describe('Terrain height', () => {
     expect(h).toBeLessThan(1.5);
   });
 
-  it('isRoad matches distance < 1.0', () => {
+  it('isRoad matches distance < 1.6', () => {
     const t = new Terrain(DEFAULT_MAP);
     const d = t.distanceToRoad(50, 50);
-    expect(t.isRoad(50, 50)).toBe(d < 1.0);
+    expect(t.isRoad(50, 50)).toBe(d < 1.6);
   });
 });
 

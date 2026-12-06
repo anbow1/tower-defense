@@ -10,7 +10,7 @@ import {
   createEnemyPlaceholder,
   createTowerPlaceholder,
 } from '../src/render/placeholders';
-import { World } from '../src/render/world';
+import { World, laneOffset } from '../src/render/world';
 
 const ENEMY_KINDS = Object.keys(ENEMIES) as EnemyKind[];
 const TANK_KINDS: EnemyKind[] = ['lightTank', 'mediumTank', 'tiger', 'kingTiger', 'maus'];
@@ -46,6 +46,19 @@ describe('coords', () => {
 describe('diffIds', () => {
   it('reports added and removed ids, sorted', () => {
     expect(diffIds([1, 2, 3], [2, 3, 4])).toEqual({ added: [4], removed: [1] });
+  });
+});
+
+describe('laneOffset', () => {
+  it('returns only -0.6, 0 or 0.6, deterministically per id', () => {
+    for (const id of [0, 1, 2, 3, 7, 42, -1, -5, 100, 999]) {
+      const off = laneOffset(id);
+      expect([-0.6, 0, 0.6]).toContain(off);
+      expect(laneOffset(id)).toBe(off);
+    }
+    expect(laneOffset(0)).toBe(-0.6);
+    expect(laneOffset(1)).toBe(0);
+    expect(laneOffset(2)).toBeCloseTo(0.6);
   });
 });
 
@@ -89,10 +102,44 @@ describe('World', () => {
     const tower = game.buildTower('mg', 1, 1);
     expect(tower).not.toBeNull();
     world.sync();
-    expect(scene.children.length).toBe(before + 1);
+    // Tower model plus its (hidden) health bar.
+    expect(scene.children.length).toBe(before + 2);
 
     game.sellTower(tower!);
     world.sync();
     expect(scene.children.length).toBe(before);
+  });
+
+  it('swaps tower materials for burnt ones when destroyed and back after repair', () => {
+    const scene = new THREE.Scene();
+    const game = new Game();
+    const world = new World(scene, game);
+    const tower = game.buildTower('mg', 5, 5);
+    expect(tower).not.toBeNull();
+    world.sync();
+    const group = scene.children.find((c) => c.name === 'mg') as THREE.Group;
+    const originalMats = new Set<THREE.Material>();
+    group.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (m && !Array.isArray(m)) originalMats.add(m);
+    });
+    expect(originalMats.size).toBeGreaterThan(0);
+
+    game.buildings.damageTower(tower!, tower!.maxHp);
+    world.sync();
+    let hasBurnt = false;
+    group.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (m && !Array.isArray(m) && !originalMats.has(m)) hasBurnt = true;
+    });
+    expect(hasBurnt).toBe(true);
+
+    game.wallet.earn(10000);
+    expect(game.repairTower(tower!)).toBe(true);
+    world.sync();
+    group.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (m && !Array.isArray(m)) expect(originalMats.has(m)).toBe(true);
+    });
   });
 });

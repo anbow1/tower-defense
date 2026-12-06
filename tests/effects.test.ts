@@ -5,7 +5,7 @@ import { Effects } from '../src/render/effects';
 import { World } from '../src/render/world';
 import { Game } from '../src/logic/game';
 import type { GameEvents } from '../src/logic/game';
-import type { KillEvent, ShotEvent } from '../src/logic/combat';
+import type { EnemyShotEvent, KillEvent, ShotEvent, TowerDestroyedEvent } from '../src/logic/combat';
 
 describe('EffectPool', () => {
   it('expires two items with different lives at the right step', () => {
@@ -78,6 +78,54 @@ describe('Effects', () => {
     expect(scene.children.length).toBeGreaterThan(before);
 
     for (let i = 0; i < 200; i++) effects.update(0.1);
+    expect(scene.children.length).toBe(before);
+  });
+
+  it('handles enemy shots and a destroyed tower without throwing', () => {
+    const scene = new THREE.Scene();
+    const game = new Game();
+    const world = new World(scene, game);
+    const tower = game.buildTower('mg', 5, 5);
+    expect(tower).not.toBeNull();
+    world.sync();
+
+    const effects = new Effects(scene, game.map);
+    const before = scene.children.length;
+
+    const enemyShots: EnemyShotEvent[] = [
+      { enemyId: 1, enemyKind: 'infantry', towerId: tower!.id, from: { x: 1, y: 1 }, to: { x: 5, y: 5 } },
+      { enemyId: 2, enemyKind: 'tiger', towerId: tower!.id, from: { x: 2, y: 1 }, to: { x: 5, y: 5 } },
+    ];
+    const towersDestroyed: TowerDestroyedEvent[] = [
+      { towerId: tower!.id, towerKind: 'mg', x: 5, y: 5, enemyId: 2 },
+    ];
+    const events = fakeEvents(tower!.id);
+    events.enemyShots = enemyShots;
+    events.towersDestroyed = towersDestroyed;
+
+    expect(() => effects.handle(events, world)).not.toThrow();
+    expect(scene.children.length).toBeGreaterThan(before);
+
+    // Scorch marks and wrecks eventually fade away.
+    for (let i = 0; i < 400; i++) effects.update(0.1);
+    expect(scene.children.length).toBe(before);
+  });
+
+  it('syncBurning spawns smoke over time and stops after the id is removed', () => {
+    const scene = new THREE.Scene();
+    const game = new Game();
+    const effects = new Effects(scene, game.map);
+    const before = scene.children.length;
+    const pos = new THREE.Vector3(10, 0, 10);
+
+    // One burning tower: smoke and fire puffs keep appearing.
+    effects.syncBurning(new Map([[1, pos]]));
+    for (let i = 0; i < 20; i++) effects.update(0.1);
+    expect(scene.children.length).toBeGreaterThan(before);
+
+    // The id is gone: no more spawns, and everything eventually expires.
+    effects.syncBurning(new Map());
+    for (let i = 0; i < 100; i++) effects.update(0.1);
     expect(scene.children.length).toBe(before);
   });
 });

@@ -4,7 +4,7 @@ import { enemyPosition } from '../logic/enemy';
 import { pathTiles } from '../logic/map';
 import type { GameMap, Vec2 } from '../logic/map';
 import { TILE, headingAt, tileToWorld } from './coords';
-import { Terrain, setActiveTerrain } from './terrain';
+import { Terrain, setActiveTerrain, groundHeight } from './terrain';
 import { ModelLibrary } from './models';
 import { createGrass } from './vegetation/grass';
 import { createTrees } from './vegetation/trees';
@@ -15,9 +15,20 @@ import type { EnemyKind } from '../logic/types';
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 const UNIT_CYL = new THREE.CylinderGeometry(1, 1, 1, 10);
 
+/** Visual scale factor for every enemy model (game logic is unaffected). */
+export const ENEMY_SCALE = 3;
+
+/**
+ * Sideways lane offset (world units) for enemy `id`, so enemies sharing a
+ * road stretch do not drive through each other. Deterministic per id.
+ */
+export function laneOffset(id: number): number {
+  return [-0.6, 0, 0.6][((id * 7) % 3 + 3) % 3];
+}
+
 // Enemy health bars: a dark background plane and a coloured foreground plane
 // whose origin sits on the left edge, so scaling x drains it to the right.
-const BAR_WIDTH = 0.8;
+const BAR_WIDTH = 1.2;
 const BAR_HEIGHT = 0.12;
 const BAR_BG_GEO = new THREE.PlaneGeometry(1, 1);
 const BAR_FG_GEO = new THREE.PlaneGeometry(1, 1);
@@ -75,6 +86,16 @@ function mesh(
 interface TowerEntry {
   object: THREE.Object3D;
   level: number;
+  /** Last known `tower.destroyed` flag, so the look swap runs only on change. */
+  destroyed: boolean;
+}
+
+/** Height of the tower health bar above the tower's position. */
+const TOWER_BAR_HEIGHT = 2.6;
+
+/** Height of an enemy health bar above the enemy's position. */
+function enemyBarHeight(kind: EnemyKind): number {
+  return kind === 'infantry' ? 1.4 : 2.4;
 }
 
 /** A billboarded health bar floating above one enemy. */
@@ -99,6 +120,9 @@ export class World {
   private readonly towers = new Map<number, TowerEntry>();
   private readonly wires = new Map<number, THREE.Object3D>();
   private readonly healthBars = new Map<number, HealthBar>();
+  private readonly towerHealthBars = new Map<number, HealthBar>();
+  /** One burnt clone per original material, created lazily. */
+  private readonly burntCache = new Map<THREE.Material, THREE.Material>();
   private readonly models: ModelLibrary;
 
   constructor(scene: THREE.Scene, game: Game, models: ModelLibrary = new ModelLibrary()) {
@@ -163,7 +187,7 @@ export class World {
 
       // Dirt road.
       const d = this.terrain.distanceToRoad(x, z);
-      mixColor(c, [0.22, 0.16, 0.09], 1 - smoothstep(0.7, 1.4, d));
+      mixColor(c, [0.22, 0.16, 0.09], 1 - smoothstep(1.3, 2.0, d));
 
       colors[i * 3] = c[0];
       colors[i * 3 + 1] = c[1];
@@ -245,23 +269,33 @@ export class World {
       const enemy = current.find((e) => e.id === id);
       if (!enemy) continue;
       const obj = this.models.enemy(enemy.kind);
+      obj.scale.setScalar(ENEMY_SCALE);
       this.scene.add(obj);
       this.enemies.set(id, obj);
-      this.healthBars.set(id, this.createHealthBar(enemy.kind));
+      this.healthBars.set(id, this.createHealthBar(enemyBarHeight(enemy.kind)));
     }
     for (const enemy of current) {
       const obj = this.enemies.get(enemy.id);
       if (!obj) continue;
       const pos = enemyPosition(enemy, this.map);
       const w = tileToWorld(pos.x, pos.y, this.map);
+      const h = headingAt(this.map, enemy.distance);
+      // Shift sideways, perpendicular to the travel direction (cos h, -sin h),
+      // so enemies in the same stretch drive in separate lanes. The left
+      // normal of (cos h, -sin h) is (sin h, cos h); re-sample the ground at
+      // the shifted point so the model stays on the surface.
+      const off = laneOffset(enemy.id);
+      w.x += Math.sin(h) * off;
+      w.z += Math.cos(h) * off;
+      w.y = groundHeight(w.x, w.z);
       obj.position.copy(w);
-      obj.rotation.y = headingAt(this.map, enemy.distance);
-      this.updateHealthBar(enemy, w);
+      obj.rotation.y = h;
+      this.updateHealthBar(this.healthBars.get(enemy.id), enemy, w);
     }
   }
 
-  /** Build the two-plane billboard bar for one enemy and attach it to the scene. */
-  private createHealthBar(kind: EnemyKind): HealthBar {
+  /** Build the two-plane billboard bar and attach it to the scene. */
+  private createHealthBar(height: number): HealthBar {
     const group = new THREE.Group();
     const bg = new THREE.Mesh(BAR_BG_GEO, BAR_BG_MAT);
     bg.scale.set(BAR_WIDTH, BAR_HEIGHT, 1);
@@ -271,17 +305,21 @@ export class World {
     fg.scale.set(BAR_WIDTH, BAR_HEIGHT, 1);
     group.add(fg);
     this.scene.add(group);
-    return { group, fg, height: kind === 'infantry' ? 1.1 : 1.4 };
+    return { group, fg, height };
   }
 
-  /** Position the bar over the enemy, drain it by hp and recolour it. */
-  private updateHealthBar(enemy: { id: number; hp: number; maxHp: number }, world: THREE.Vector3): void {
-    const bar = this.healthBars.get(enemy.id);
+  /** Position the bar over the entity, drain it by hp and recolour it. */
+  private updateHealthBar(
+    bar: HealthBar | undefined,
+    entity: { hp: number; maxHp: number },
+    world: THREE.Vector3,
+    hidden = false,
+  ): void {
     if (!bar) return;
     bar.group.position.set(world.x, world.y + bar.height, world.z);
-    const fraction = enemy.maxHp > 0 ? Math.max(0, Math.min(1, enemy.hp / enemy.maxHp)) : 0;
-    const damaged = enemy.hp < enemy.maxHp;
-    bar.group.visible = damaged;
+    const fraction = entity.maxHp > 0 ? Math.max(0, Math.min(1, entity.hp / entity.maxHp)) : 0;
+    const damaged = entity.hp < entity.maxHp;
+    bar.group.visible = damaged && !hidden;
     if (!damaged) return;
     bar.fg.scale.set(BAR_WIDTH * fraction, BAR_HEIGHT, 1);
     bar.fg.material = fraction > 0.5 ? BAR_GREEN : fraction > 0.25 ? BAR_YELLOW : BAR_RED;
@@ -291,6 +329,8 @@ export class World {
   aimTower(towerId: number, target: Vec2): void {
     const entry = this.towers.get(towerId);
     if (!entry) return;
+    const tower = this.game.buildings.towers.find((t) => t.id === towerId);
+    if (!tower || tower.destroyed) return;
     const turret = entry.object.getObjectByName('turret');
     if (!turret) return;
     const from = entry.object.position;
@@ -299,9 +339,23 @@ export class World {
     turret.rotation.y = angle;
   }
 
+  /** World positions of every destroyed tower, keyed by tower id. */
+  burningTowers(): Map<number, THREE.Vector3> {
+    const result = new Map<number, THREE.Vector3>();
+    for (const tower of this.game.buildings.towers) {
+      if (!tower.destroyed) continue;
+      const entry = this.towers.get(tower.id);
+      if (entry) result.set(tower.id, entry.object.position.clone());
+    }
+    return result;
+  }
+
   /** Face every health bar towards the camera. Call once per frame. */
   updateBillboards(camera: THREE.Camera): void {
     for (const bar of this.healthBars.values()) {
+      bar.group.quaternion.copy(camera.quaternion);
+    }
+    for (const bar of this.towerHealthBars.values()) {
       bar.group.quaternion.copy(camera.quaternion);
     }
   }
@@ -316,24 +370,72 @@ export class World {
       const entry = this.towers.get(id);
       if (entry) this.scene.remove(entry.object);
       this.towers.delete(id);
+      const bar = this.towerHealthBars.get(id);
+      if (bar) this.scene.remove(bar.group);
+      this.towerHealthBars.delete(id);
     }
     for (const tower of current) {
       let entry = this.towers.get(tower.id);
       if (!entry) {
         const object = this.models.tower(tower.kind, tower.level);
         this.scene.add(object);
-        entry = { object, level: tower.level };
+        entry = { object, level: tower.level, destroyed: false };
         this.towers.set(tower.id, entry);
+        this.towerHealthBars.set(tower.id, this.createHealthBar(TOWER_BAR_HEIGHT));
       } else if (entry.level !== tower.level) {
         // Level changed: swap in a model with the new rank markers.
         this.scene.remove(entry.object);
         entry.object = this.models.tower(tower.kind, tower.level);
         entry.level = tower.level;
         this.scene.add(entry.object);
+        // The new model needs the destroyed look applied again if it still is.
+        if (tower.destroyed) this.applyBurntLook(entry);
+      }
+      if (entry.destroyed !== tower.destroyed) {
+        entry.destroyed = tower.destroyed;
+        if (tower.destroyed) this.applyBurntLook(entry);
+        else this.restoreTowerLook(entry);
       }
       const c = this.tileCenter(tower.x, tower.y);
       entry.object.position.copy(c);
+      this.updateHealthBar(this.towerHealthBars.get(tower.id), tower, c, tower.destroyed);
     }
+  }
+
+  /** Swap every mesh material for a dark burnt clone and tilt the turret. */
+  private applyBurntLook(entry: TowerEntry): void {
+    entry.object.traverse((child) => {
+      const m = child as THREE.Mesh;
+      if (!(m as THREE.Mesh).isMesh) return;
+      if (!m.userData.originalMaterial) m.userData.originalMaterial = m.material;
+      m.material = this.burntMaterial(m.userData.originalMaterial as THREE.Material);
+    });
+    const turret = entry.object.getObjectByName('turret');
+    if (turret) turret.rotation.z = -0.35;
+  }
+
+  /** Put the original materials and turret rotation back after a repair. */
+  private restoreTowerLook(entry: TowerEntry): void {
+    entry.object.traverse((child) => {
+      const m = child as THREE.Mesh;
+      if (!(m as THREE.Mesh).isMesh) return;
+      const original = m.userData.originalMaterial as THREE.Material | undefined;
+      if (original) m.material = original;
+    });
+    const turret = entry.object.getObjectByName('turret');
+    if (turret) turret.rotation.z = 0;
+  }
+
+  /** A cached clone of `material` darkened to 0.22 with black emissive. */
+  private burntMaterial(material: THREE.Material): THREE.Material {
+    const cached = this.burntCache.get(material);
+    if (cached) return cached;
+    const clone = material.clone();
+    const withColor = clone as THREE.MeshStandardMaterial;
+    if (withColor.color) withColor.color.multiplyScalar(0.22);
+    if (withColor.emissive) withColor.emissive.setRGB(0, 0, 0);
+    this.burntCache.set(material, clone);
+    return clone;
   }
 
   private syncWires(): void {

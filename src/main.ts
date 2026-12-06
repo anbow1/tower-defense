@@ -164,6 +164,7 @@ async function start(): Promise<void> {
     rig.apply(camera);
     pointer.refresh();
     world.sync();
+    effects.syncBurning(world.burningTowers());
     effects.handle(events, world);
     effects.update(dt);
     world.updateBillboards(camera);

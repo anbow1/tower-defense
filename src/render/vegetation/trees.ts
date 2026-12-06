@@ -316,7 +316,7 @@ export function scatterTrees(terrain: Terrain, seed = 5): TreePlacement[] {
   for (let i = 0; i < BUSH_TRIES; i++) {
     const x = minX + rand() * spanX;
     const z = minZ + rand() * spanZ;
-    if (terrain.distanceToRoad(x, z) < 2.5) continue;
+    if (terrain.distanceToRoad(x, z) < 2.9) continue;
     if (terrain.normalAt(x, z)[1] < 0.8) continue;
     // Outside the play area bushes are always fine; inside, keep them sparse.
     const out = outsideAmount(x, z, terrain.halfW, terrain.halfH);
