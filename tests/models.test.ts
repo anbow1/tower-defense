@@ -10,7 +10,7 @@ import { DECOR_KEYS, ENEMY_KINDS, ModelLibrary, allModelKeys, towerModelKey } fr
 import { ENEMY_SCALE, World } from '../src/render/world';
 
 const MODELS_DIR = fileURLToPath(new URL('../public/models/', import.meta.url));
-const TOWER_KINDS: TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer', 'rocket'];
+const TOWER_KINDS: TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer', 'rocket', 'squad'];
 
 /** A minimal stand-in for a loaded .glb: a group with a turret and a barrel. */
 function makeTigerTemplate(): THREE.Group {
@@ -58,10 +58,10 @@ function makeSkinnedTemplate(): THREE.Group {
 }
 
 describe('allModelKeys', () => {
-  it('lists 25 unique keys', () => {
+  it('lists 28 unique keys', () => {
     const keys = allModelKeys();
-    expect(keys).toHaveLength(25);
-    expect(new Set(keys).size).toBe(25);
+    expect(keys).toHaveLength(28);
+    expect(new Set(keys).size).toBe(28);
   });
 
   it('has a .glb file in public/models for every key', () => {

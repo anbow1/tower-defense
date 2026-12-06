@@ -1,12 +1,16 @@
-"""Build the 15 tower models (mg, mortar, atGun, howitzer, rocket x levels
-0-2) from the imported realistic parts in build/: gun_<kind>.glb, sandbags.glb
-and crew_soldier.glb.
+"""Build the 18 tower models (mg, mortar, atGun, howitzer, rocket, squad x
+levels 0-2) from the imported realistic parts in build/: gun_<kind>.glb,
+sandbags.glb and crew_soldier.glb.
 
 Each model gets a thick ring of linked duplicates of the imported sandbag row
 (open at the back for atGun/howitzer) around an oversized gun, a crew of linked
 soldier duplicates under the turret, and procedural props (crates, jerrycans,
 flag) that appear as the tower levels up. The whole tower root content is scaled
 up per level (1.0 / 1.15 / 1.3) so higher ranks read as bigger.
+
+The squad is the exception: no gun. It gets an empty `turret` with an empty
+`barrel` anchor (the names the renderer aims and fires from), six riflemen in
+a loose skirmish line under the turret and a low, open sandbag arc in front.
 
 Exports public/models/<kind>_<level>.glb with JPEG textures like
 import_external.py.
@@ -17,6 +21,7 @@ Run with:
 
 import math
 import os
+import random
 import sys
 
 import bpy
@@ -72,6 +77,23 @@ CREW_POS = {
     'rocket': [(-0.85, 0.0), (0.05, 1.05)],
 }
 
+# Infantry squad: no gun. Six riflemen in a loose skirmish line behind a low,
+# open sandbag arc in front (+X only). `radius` is the arc radius; `arc` is
+# the span in degrees around +X; `crew` positions are in turret space (x
+# forward, y left), two staggered rows; the jitter (fixed seed) keeps the line
+# from looking stamped out. The `barrel` anchor sits at the front soldier's
+# rifle height, 0.5 ahead of the turret origin.
+SQUAD = {
+    'radius': 0.9,
+    'arc': (-60.0, 60.0),
+    'crew': [(0.25, -0.6), (0.25, 0.0), (0.25, 0.6),
+             (-0.35, -0.3), (-0.35, 0.3), (-0.35, 0.9)],
+    'yaw_jitter': 12.0,  # degrees around Z
+    'pos_jitter': 0.05,  # x and y
+    'seed': 7,
+    'barrel': (0.5, 0.0, 0.45),
+}
+
 
 def _import_glb(path):
     """Import path and return the objects that were added to the scene."""
@@ -111,13 +133,15 @@ def _normalize_sandbag_template(template):
     return max(xs) - min(xs), max(zs) - min(zs)
 
 
-def sandbag_ring_external(root, radius, layers, gap_back):
+def sandbag_ring_external(root, radius, layers, gap_back, arc=None):
     """Closed ring of linked duplicates of the imported sandbag row.
 
     Each segment shares one mesh datablock, so the row is stored once per file.
     The row is stretched to fill the chord along the tangent and scaled
-    SAND_SCALE x in thickness (local Y) and height (local Z). Returns a list of
-    (segment, radius) pairs for verification.
+    SAND_SCALE x in thickness (local Y) and height (local Z). `arc`, when
+    given, is an (a_min, a_max) radian span of the circle to fill instead of
+    the full ring: an open, partial arc (the squad's low front wall). Returns
+    a list of (segment, radius) pairs for verification.
     """
     imported = _import_glb(os.path.join(BUILD, 'sandbags.glb'))
     meshes = [obj for obj in imported if obj.type == 'MESH']
@@ -126,8 +150,13 @@ def sandbag_ring_external(root, radius, layers, gap_back):
     template = meshes[0]
     row_len, height = _normalize_sandbag_template(template)
 
-    n = math.ceil(2 * math.pi * radius / 0.5)
-    chord = 2 * radius * math.sin(math.pi / n) * 1.08
+    if arc is None:
+        n = math.ceil(2 * math.pi * radius / 0.5)
+        chord = 2 * radius * math.sin(math.pi / n) * 1.08
+    else:
+        span = arc[1] - arc[0]
+        n = max(2, math.ceil(span * radius / 0.5))
+        chord = 2 * radius * math.sin(span / (2 * n)) * 1.08
     scale_x = chord / row_len
     # Layers stack directly on one another at the scaled row height (~0.16).
     step = height * SAND_SCALE
@@ -135,8 +164,11 @@ def sandbag_ring_external(root, radius, layers, gap_back):
     placed = []
     for layer in range(layers):
         for i in range(n):
-            a = 2 * math.pi * (i + 0.5 * (layer % 2)) / n
-            if gap_back and abs(a - math.pi) < 0.6:  # opening at the back
+            if arc is None:
+                a = 2 * math.pi * (i + 0.5 * (layer % 2)) / n
+            else:
+                a = arc[0] + (i + 0.5 + 0.5 * (layer % 2)) * (arc[1] - arc[0]) / n
+            if arc is None and gap_back and abs(a - math.pi) < 0.6:  # opening at the back
                 continue
             seg = template.copy()  # linked duplicate: shares the mesh data
             bpy.context.collection.objects.link(seg)
@@ -355,6 +387,92 @@ def add_props(root, kind, level, radius):
         parent(flag, root)
 
 
+def add_squad_turret(root):
+    """The squad has no gun: an empty `turret` at the root origin with an empty
+    `barrel` under it at the front soldier's rifle height. These are the exact
+    names the renderer aims and fires from (the ones add_gun creates)."""
+    turret = empty('turret')
+    parent(turret, root)
+    barrel = empty('barrel', SQUAD['barrel'])
+    parent(barrel, turret)
+    return turret
+
+
+def add_squad_crew(turret):
+    """Six linked duplicates of the crew soldier (the template add_crew uses)
+    under the turret so they turn with it: two staggered rows in a loose
+    skirmish line, each facing +X with a small yaw and position jitter from a
+    fixed seed."""
+    imported = _import_glb(os.path.join(BUILD, 'crew_soldier.glb'))
+    meshes = [obj for obj in imported if obj.type == 'MESH']
+    if not meshes:
+        raise RuntimeError('crew_soldier.glb contains no mesh object')
+    template = meshes[0]
+    rng = random.Random(SQUAD['seed'])
+    for i, (x, y) in enumerate(SQUAD['crew']):
+        crew = template if i == 0 else template.copy()
+        if i != 0:
+            bpy.context.collection.objects.link(crew)
+        crew.name = f'crew_{i}'
+        crew.parent = turret
+        crew.matrix_parent_inverse = Matrix.Identity(4)
+        jx = rng.uniform(-SQUAD['pos_jitter'], SQUAD['pos_jitter'])
+        jy = rng.uniform(-SQUAD['pos_jitter'], SQUAD['pos_jitter'])
+        yaw = math.radians(
+            rng.uniform(-SQUAD['yaw_jitter'], SQUAD['yaw_jitter']))
+        crew.location = (x + jx, y + jy, 0.0)
+        crew.rotation_euler = (0.0, 0.0, yaw)
+        crew.scale = (1.0, 1.0, 1.0)
+    for obj in imported:  # drop the imported root empty, keep the soldier mesh
+        if obj.type != 'MESH':
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def add_squad_props(root, level):
+    """Upgrade props for the squad: an ammo crate stack behind the left flank
+    from level 1, a second stack and the flag from level 2 (no jerrycans: the
+    skirmish line fills the middle). The stacks sit behind the back row, clear
+    of the riflemen, where the other kinds tuck theirs inside the ring."""
+    if level < 1:
+        return
+    wood = mat('crate_wood', (0.33, 0.22, 0.10))
+    lid = mat('crate_lid', (0.19, 0.12, 0.05))
+    olive = mat('crate_olive', (0.22, 0.24, 0.12))
+    pole = mat('flag_pole', (0.20, 0.20, 0.22), metallic=0.4)
+
+    _crate_stack(root, wood, lid, -1.0, 0.45, 0.0)
+    if level == 2:
+        _crate_stack(root, wood, lid, -1.0, -0.45, 0.0)
+        # A short flag pole behind the stacks with a small olive flag.
+        fx, fy = -1.15, 0.05
+        flag_pole = cylinder('flag_pole', 0.02, 1.6, (fx, fy, 0.8), pole,
+                             axis='Z', segments=8)
+        parent(flag_pole, root)
+        flag = box('flag', (0.30, 0.02, 0.18), (fx + 0.16, fy, 1.45), olive)
+        parent(flag, root)
+
+
+def build_squad(level):
+    """One squad model: a low open sandbag arc in front, the empty turret with
+    its barrel anchor, the six-man skirmish line and the level props. Grown
+    like the other kinds (GROWTH); the arc is one layer at level 0, two at
+    levels 1 and 2, and there is no extra outer ring."""
+    reset_scene()
+    root = empty(f'squad_{level}')
+    radius = SQUAD['radius']
+    arc = (math.radians(SQUAD['arc'][0]), math.radians(SQUAD['arc'][1]))
+    placed = sandbag_ring_external(root, radius, min(level + 1, 2), False,
+                                   arc=arc)
+    check_rings(placed, f'squad_{level}')  # the arc lies on the same circle
+    turret = add_squad_turret(root)
+    add_squad_crew(turret)
+    add_squad_props(root, level)
+    g = GROWTH[level]
+    root.scale = (g, g, g)
+    bpy.context.view_layer.update()
+    export_glb(f'squad_{level}')
+
+
 def _scene_extent():
     """World-space size (X, Y, Z) of every mesh in the scene."""
     mins = Vector((math.inf, math.inf, math.inf))
@@ -460,6 +578,8 @@ def main():
             root.scale = (g, g, g)
             bpy.context.view_layer.update()
             export_glb(f'{kind}_{level}')
+    for level in (0, 1, 2):
+        build_squad(level)
 
 
 if __name__ == '__main__':

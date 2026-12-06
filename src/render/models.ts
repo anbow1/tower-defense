@@ -17,10 +17,8 @@ export const ENEMY_KINDS: EnemyKind[] = [
   'maus',
 ];
 
-// Tower kinds that have model files. The infantry squad is missing on purpose
-// until its model is made; `ModelLibrary.tower('squad', ...)` then falls back
-// to the placeholder from `placeholders.ts`.
-const TOWER_KINDS: TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer', 'rocket'];
+// Tower kinds that have model files.
+const TOWER_KINDS: TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer', 'rocket', 'squad'];
 
 /** Scenery model keys: war-damaged buildings placed around the battlefield. */
 export const DECOR_KEYS = [
@@ -41,7 +39,7 @@ export function towerModelKey(kind: TowerKind, level: number): string {
   return `${kind}_${clamped}`;
 }
 
-/** Every model file key: 9 enemies + 5 tower kinds x 3 levels + wire = 25. */
+/** Every model file key: 9 enemies + 6 tower kinds x 3 levels + wire = 28. */
 export function allModelKeys(): string[] {
   const keys: string[] = [...ENEMY_KINDS];
   for (const kind of TOWER_KINDS) {
