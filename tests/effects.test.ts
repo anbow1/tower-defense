@@ -118,14 +118,17 @@ describe('Effects', () => {
     const before = scene.children.length;
     const pos = new THREE.Vector3(10, 0, 10);
 
-    // One burning tower: smoke and fire puffs keep appearing.
+    // One burning tower: smoke and fire particles keep appearing. Burning
+    // uses the particle systems, so no new scene objects are added.
     effects.syncBurning(new Map([[1, pos]]));
     for (let i = 0; i < 20; i++) effects.update(0.1);
-    expect(scene.children.length).toBeGreaterThan(before);
+    expect(effects.activeParticles).toBeGreaterThan(0);
+    expect(scene.children.length).toBe(before);
 
     // The id is gone: no more spawns, and everything eventually expires.
     effects.syncBurning(new Map());
     for (let i = 0; i < 100; i++) effects.update(0.1);
+    expect(effects.activeParticles).toBe(0);
     expect(scene.children.length).toBe(before);
   });
 });

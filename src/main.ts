@@ -111,17 +111,19 @@ async function start(): Promise<void> {
   });
   const controls = new CameraControls(rig, renderer.domElement);
 
-  window.addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
-  });
-
   // Building, HUD and mouse input.
   const controller = new BuildController(game);
   const hud = new Hud(hudRoot, game, controller);
   const preview = new BuildPreview(scene);
   const effects = new Effects(scene, game.map);
+  effects.setViewportHeight(window.innerHeight * renderer.getPixelRatio());
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    effects.setViewportHeight(window.innerHeight * renderer.getPixelRatio());
+  });
 
   let hoverTile: Tile | null = null;
   const pointer = new PointerInput(

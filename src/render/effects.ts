@@ -7,6 +7,7 @@ import { TILE, tileToWorld } from './coords';
 import { groundHeight } from './terrain';
 import type { World } from './world';
 import { EffectPool } from './effectPool';
+import { makeSoftTexture, ParticleSystem } from './particles';
 
 /** Hard cap on simultaneously live effects; the oldest is dropped first. */
 const MAX_EFFECTS = 300;
@@ -14,7 +15,6 @@ const MAX_EFFECTS = 300;
 const MAX_FLASH_LIGHTS = 4;
 
 // Shared geometries, created once and reused by every effect.
-const SPHERE_GEO = new THREE.SphereGeometry(1, 10, 8);
 const BOX_GEO = new THREE.BoxGeometry(1, 1, 1);
 const CIRCLE_GEO = new THREE.CircleGeometry(1, 20);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
@@ -37,10 +37,16 @@ function fadeMat(color: number, opacity = 1): THREE.MeshBasicMaterial {
   return mat;
 }
 
+/** Small helper for particle colours without long constructor calls. */
+function color(r: number, g: number, b: number): THREE.Color {
+  return new THREE.Color(r, g, b);
+}
+
 /**
  * Turns the game's combat events into short-lived visual effects: tracers,
- * muzzle flashes, explosions, smoke and scorch marks. Owns nothing persistent;
- * every object it adds is removed again when its effect expires.
+ * muzzle blasts, explosions, smoke and scorch marks. Fire, smoke and sparks
+ * are drawn by three pooled GPU particle systems; tracers and scorch decals
+ * are still plain meshes owned by the effect pool.
  */
 export class Effects {
   private readonly scene: THREE.Scene;
@@ -48,9 +54,31 @@ export class Effects {
   private readonly pool = new EffectPool<Effect>();
   private readonly lightPool: THREE.PointLight[] = [];
 
+  /** Dark smoke: explosion columns, muzzle smoke, burning wrecks. */
+  private readonly smokeSystem: ParticleSystem;
+  /** Additive flames: fireballs, muzzle blasts, burning wrecks. */
+  private readonly fireSystem: ParticleSystem;
+  /** Additive bright specks: explosion debris. */
+  private readonly sparksSystem: ParticleSystem;
+
   constructor(scene: THREE.Scene, map: GameMap) {
     this.scene = scene;
     this.map = map;
+    this.smokeSystem = new ParticleSystem(scene, {
+      max: 3000,
+      texture: makeSoftTexture(64, 0.6, 7),
+      blending: THREE.NormalBlending,
+    });
+    this.fireSystem = new ParticleSystem(scene, {
+      max: 1500,
+      texture: makeSoftTexture(64, 0.3, 13),
+      blending: THREE.AdditiveBlending,
+    });
+    this.sparksSystem = new ParticleSystem(scene, {
+      max: 800,
+      texture: makeSoftTexture(32, 0, 3),
+      blending: THREE.AdditiveBlending,
+    });
   }
 
   /** Enemy kinds whose shots are light (small tracer, no shell smoke). */
@@ -66,6 +94,20 @@ export class Effects {
   // ---------------------------------------------------------------------------
   // Public API
   // ---------------------------------------------------------------------------
+
+  /** Live particles across all three systems (used by tests and debugging). */
+  get activeParticles(): number {
+    return (
+      this.smokeSystem.activeCount + this.fireSystem.activeCount + this.sparksSystem.activeCount
+    );
+  }
+
+  /** Tell the particle systems the renderer's viewport height in pixels. */
+  setViewportHeight(px: number): void {
+    this.smokeSystem.setViewportHeight(px);
+    this.fireSystem.setViewportHeight(px);
+    this.sparksSystem.setViewportHeight(px);
+  }
 
   /** React to one tick of game events. */
   handle(events: GameEvents, world: World): void {
@@ -100,11 +142,14 @@ export class Effects {
     }
 
     this.advanceBurning(dt);
+    this.smokeSystem.update(dt);
+    this.fireSystem.update(dt);
+    this.sparksSystem.update(dt);
   }
 
   /**
    * Keep the burning-wreck effect in sync with the set of destroyed towers.
-   * While an id stays in `positions`, dark smoke and small fire puffs keep
+   * While an id stays in `positions`, dark smoke and small flames keep
    * spawning at its position; ids that leave stop.
    */
   syncBurning(positions: Map<number, THREE.Vector3>): void {
@@ -137,13 +182,13 @@ export class Effects {
         timers.smoke -= SMOKE_INTERVAL;
         const p = pos.clone();
         p.y += 0.5;
-        this.spawnPuff(p, 0x222222, 0.2, 0.8, 2.5, 3);
+        this.emitBurningSmoke(p);
       }
       if (timers.fire >= FIRE_INTERVAL) {
         timers.fire -= FIRE_INTERVAL;
         const p = pos.clone();
         p.y += 0.4;
-        this.spawnPuff(p, 0xff6622, 0.15, 0.3, 0.35, 0.2);
+        this.emitBurningFire(p);
       }
     }
   }
@@ -188,6 +233,260 @@ export class Effects {
   }
 
   // ---------------------------------------------------------------------------
+  // Particle emitters
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Muzzle blast at `pos` along the shot direction `dir`. Heavy guns (cannon,
+   * mortar, howitzer, heavy enemy fire) get a burst of flame and drifting
+   * smoke; machine guns get a single quick flash and a wisp of smoke.
+   */
+  private spawnMuzzleBlast(pos: THREE.Vector3, dir: THREE.Vector3, heavy: boolean): void {
+    const n = dir.lengthSq() > 1e-8 ? dir.clone().normalize() : new THREE.Vector3(0, 0, 1);
+
+    if (heavy) {
+      for (let i = 0; i < 4; i++) {
+        const velocity = n
+          .clone()
+          .multiplyScalar(0.5 + Math.random())
+          .add(
+            new THREE.Vector3(
+              (Math.random() - 0.5) * 0.8,
+              (Math.random() - 0.5) * 0.8,
+              (Math.random() - 0.5) * 0.8,
+            ),
+          );
+        this.fireSystem.emit({
+          position: pos,
+          velocity,
+          life: 0.08 + Math.random() * 0.04,
+          size0: 0.6,
+          size1: 1.2,
+          color0: color(1, 0.9, 0.55),
+          color1: color(1, 0.45, 0.1),
+          alpha0: 1,
+          alpha1: 0,
+          drag: 2,
+        });
+      }
+      for (let i = 0; i < 8; i++) {
+        const velocity = n
+          .clone()
+          .multiplyScalar(0.5 + Math.random())
+          .add(
+            new THREE.Vector3(
+              (Math.random() - 0.5) * 0.4,
+              (Math.random() - 0.5) * 0.4 + 0.15,
+              (Math.random() - 0.5) * 0.4,
+            ),
+          );
+        this.smokeSystem.emit({
+          position: pos,
+          velocity,
+          life: 1.2 + Math.random() * 0.8,
+          size0: 0.4,
+          size1: 1.8,
+          color0: color(0.6, 0.6, 0.58),
+          color1: color(0.3, 0.3, 0.3),
+          alpha0: 0.5,
+          alpha1: 0,
+          drag: 1.2,
+        });
+      }
+      return;
+    }
+
+    // Machine gun / small arms: one quick flash, one thin smoke wisp.
+    this.fireSystem.emit({
+      position: pos,
+      velocity: n.clone().multiplyScalar(0.8),
+      life: 0.05,
+      size0: 0.3,
+      size1: 0.15,
+      color0: color(1, 0.95, 0.7),
+      color1: color(1, 0.6, 0.2),
+      alpha0: 1,
+      alpha1: 0,
+    });
+    this.smokeSystem.emit({
+      position: pos,
+      velocity: n.clone().multiplyScalar(0.6),
+      life: 0.6,
+      size0: 0.2,
+      size1: 0.6,
+      color0: color(0.6, 0.6, 0.58),
+      color1: color(0.35, 0.35, 0.33),
+      alpha0: 0.3,
+      alpha1: 0,
+      drag: 1,
+    });
+  }
+
+  /** A few soft dust puffs kicked up around `pos` (impacts, kills). */
+  private spawnDust(pos: THREE.Vector3, tint: THREE.Color, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 0.3 + Math.random() * 0.5;
+      this.smokeSystem.emit({
+        position: pos,
+        velocity: new THREE.Vector3(
+          Math.cos(angle) * speed,
+          0.2 + Math.random() * 0.3,
+          Math.sin(angle) * speed,
+        ),
+        life: 0.35 + Math.random() * 0.2,
+        size0: 0.15,
+        size1: 0.55,
+        color0: tint,
+        color1: color(0.4, 0.36, 0.27),
+        alpha0: 0.55,
+        alpha1: 0,
+        drag: 2,
+      });
+    }
+  }
+
+  /** One dark smoke column particle from a burning wreck. */
+  private emitBurningSmoke(p: THREE.Vector3): void {
+    const angle = Math.random() * Math.PI * 2;
+    this.smokeSystem.emit({
+      position: p,
+      velocity: new THREE.Vector3(
+        Math.cos(angle) * 0.25,
+        1 + Math.random() * 0.5,
+        Math.sin(angle) * 0.25,
+      ),
+      life: 3 + Math.random(),
+      size0: 0.6,
+      size1: 2.4,
+      color0: color(0.16, 0.15, 0.14),
+      color1: color(0.08, 0.08, 0.08),
+      alpha0: 0.7,
+      alpha1: 0,
+      drag: 0.6,
+    });
+  }
+
+  /** One small flame particle from a burning wreck. */
+  private emitBurningFire(p: THREE.Vector3): void {
+    this.fireSystem.emit({
+      position: p,
+      velocity: new THREE.Vector3(
+        (Math.random() - 0.5) * 0.4,
+        0.8 + Math.random() * 0.8,
+        (Math.random() - 0.5) * 0.4,
+      ),
+      life: 0.25 + Math.random() * 0.2,
+      size0: 0.35,
+      size1: 0.12,
+      color0: color(1, 0.6, 0.15),
+      color1: color(0.8, 0.2, 0.02),
+      alpha0: 0.9,
+      alpha1: 0,
+      drag: 1.5,
+    });
+  }
+
+  /**
+   * The particle part of an explosion: fireball, rising smoke column,
+   * debris sparks and a ground dust ring. `k` scales the burst with the
+   * splash radius.
+   */
+  private spawnExplosionBurst(center: THREE.Vector3, k: number): void {
+    const fireCount = Math.round(30 * k);
+    for (let i = 0; i < fireCount; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = (2 + Math.random() * 4) * k;
+      this.fireSystem.emit({
+        position: center,
+        velocity: new THREE.Vector3(
+          Math.cos(angle) * speed * 0.6,
+          speed * 0.35 + (0.5 + Math.random() * 0.9) * k,
+          Math.sin(angle) * speed * 0.6,
+        ),
+        life: 0.35 + Math.random() * 0.35,
+        size0: 0.8 * k,
+        size1: 2.2 * k,
+        color0: color(1, 0.85, 0.5),
+        color1: color(0.6, 0.15, 0.02),
+        alpha0: 1,
+        alpha1: 0,
+        drag: 3,
+      });
+    }
+
+    const smokeCount = Math.round(25 * k);
+    for (let i = 0; i < smokeCount; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const drift = 0.3 + Math.random() * 0.7;
+      this.smokeSystem.emit({
+        position: center,
+        velocity: new THREE.Vector3(
+          Math.cos(angle) * drift,
+          0.6 + Math.random() * 0.9,
+          Math.sin(angle) * drift,
+        ),
+        life: 2.5 + Math.random() * 2,
+        size0: 1.0 * k,
+        size1: 4.5 * k,
+        color0: color(0.35, 0.33, 0.3),
+        color1: color(0.12, 0.12, 0.12),
+        alpha0: 0.75,
+        alpha1: 0,
+        drag: 1,
+      });
+    }
+
+    const sparkCount = Math.round(20 * k);
+    for (let i = 0; i < sparkCount; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 4 + Math.random() * 5;
+      this.sparksSystem.emit({
+        position: center,
+        velocity: new THREE.Vector3(
+          Math.cos(angle) * speed * 0.8,
+          speed * (0.6 + Math.random() * 0.5),
+          Math.sin(angle) * speed * 0.8,
+        ),
+        life: 0.6 + Math.random() * 0.6,
+        size0: 0.15,
+        size1: 0.05,
+        color0: color(1, 0.95, 0.55),
+        color1: color(1, 0.45, 0.08),
+        alpha0: 1,
+        alpha1: 0,
+      });
+    }
+
+    const dustCount = Math.round(14 * k);
+    for (let i = 0; i < dustCount; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 3 + Math.random() * 2;
+      const p = new THREE.Vector3(
+        center.x + Math.cos(angle) * 0.3 * k,
+        center.y - 0.2,
+        center.z + Math.sin(angle) * 0.3 * k,
+      );
+      this.smokeSystem.emit({
+        position: p,
+        velocity: new THREE.Vector3(
+          Math.cos(angle) * speed,
+          0.3 + Math.random() * 0.4,
+          Math.sin(angle) * speed,
+        ),
+        life: 1 + Math.random() * 0.8,
+        size0: 0.8,
+        size1: 2.5,
+        color0: color(0.45, 0.38, 0.28),
+        color1: color(0.3, 0.26, 0.2),
+        alpha0: 0.6,
+        alpha1: 0,
+        drag: 2.5,
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Effects
   // ---------------------------------------------------------------------------
 
@@ -198,23 +497,22 @@ export class Effects {
     if (shot.splashRadius > 0) {
       this.spawnSplash(shot, from, to);
     } else if (shot.towerKind === 'atGun') {
-      // Brighter, thicker tracer, bigger flash, dust kicked up at the target.
-      this.spawnDirect(from, to, 0.06, 0.25, 0xffee88, 0.1, true);
+      // Brighter, thicker tracer and a heavy cannon muzzle blast.
+      this.spawnDirect(from, to, 0.06, 0xffee88, 0.1, true);
     } else {
       // Machine gun: thin yellow tracer, small flash.
-      this.spawnDirect(from, to, 0.03, 0.12, 0xffff66, 0.06, false);
+      this.spawnDirect(from, to, 0.03, 0xffff66, 0.06, false);
     }
   }
 
-  /** A direct-fire gun: tracer line plus muzzle flash (and optional dust). */
+  /** A direct-fire gun: tracer line plus muzzle blast (and optional dust). */
   private spawnDirect(
     from: THREE.Vector3,
     to: THREE.Vector3,
     thickness: number,
-    flashSize: number,
-    color: number,
+    tracerColor: number,
     life: number,
-    dust: boolean,
+    heavy: boolean,
   ): void {
     // `from`/`to` already sit on the terrain, so offsets are added on top.
     const start = from.clone();
@@ -225,34 +523,29 @@ export class Effects {
     const dir = end.clone().sub(start);
     const len = dir.length();
 
-    const tracerMat = fadeMat(color);
+    const tracerMat = fadeMat(tracerColor);
     const tracer = new THREE.Mesh(BOX_GEO, tracerMat);
     tracer.scale.set(thickness, thickness, Math.max(len, 0.001));
     tracer.position.copy(start).add(end).multiplyScalar(0.5);
     if (len > 0.0001) tracer.quaternion.setFromUnitVectors(Z_AXIS, dir.clone().normalize());
     this.scene.add(tracer);
 
-    const flashMat = fadeMat(0xffffee);
-    const flash = new THREE.Mesh(SPHERE_GEO, flashMat);
-    flash.scale.setScalar(flashSize);
-    flash.position.copy(start);
-    this.scene.add(flash);
-
     this.add(
       {
-        objects: [tracer, flash],
+        objects: [tracer],
         animate: (age, l) => {
           tracerMat.opacity = Math.max(0, 1 - age / l);
-          flashMat.opacity = Math.max(0, 1 - age / 0.05);
         },
       },
       life,
     );
 
-    if (dust) {
+    this.spawnMuzzleBlast(start, dir, heavy);
+
+    if (heavy) {
       const p = to.clone();
       p.y += 0.2;
-      this.spawnPuff(p, 0x8a7a5a, 0.08, 0.35, 0.4, 0.15);
+      this.spawnDust(p, color(0.54, 0.48, 0.35), 3);
     }
   }
 
@@ -290,14 +583,14 @@ export class Effects {
 
       const p = end.clone();
       p.y += 0.15;
-      this.spawnPuff(p, 0x8a7a5a, 0.06, 0.3, 0.3, 0.15);
+      this.spawnDust(p, color(0.54, 0.48, 0.35), 2);
       return;
     }
 
-    // Heavy weapon: muzzle smoke at the enemy, shell tracer, small impact.
+    // Heavy weapon: muzzle blast at the enemy, shell tracer, small impact.
     const muzzle = from.clone();
     muzzle.y += 1.0;
-    this.spawnPuff(muzzle, 0x999999, 0.12, 0.5, 0.5, 0.4);
+    this.spawnMuzzleBlast(muzzle, dir, true);
 
     const tracerMat = fadeMat(0xffaa55);
     const tracer = new THREE.Mesh(BOX_GEO, tracerMat);
@@ -326,14 +619,14 @@ export class Effects {
     this.spawnWreck(pos);
   }
 
-  /** Mortar / howitzer: muzzle smoke now, explosion after a flight delay. */
+  /** Mortar / howitzer: muzzle blast now, explosion after a flight delay. */
   private spawnSplash(shot: ShotEvent, from: THREE.Vector3, to: THREE.Vector3): void {
     const isHowitzer = shot.towerKind === 'howitzer';
     const flight = isHowitzer ? 0.5 : 0.35;
 
     const muzzle = from.clone();
     muzzle.y += 0.5;
-    this.spawnPuff(muzzle, 0x999999, 0.15, 0.6, 0.6, 0.3);
+    this.spawnMuzzleBlast(muzzle, to.clone().sub(from), true);
 
     const splashRadius = shot.splashRadius;
     const impact = to.clone();
@@ -355,15 +648,7 @@ export class Effects {
   ): void {
     const center = pos.clone();
     center.y += 0.3;
-    const maxScale = splashRadius * TILE * 0.6;
-
-    // Fireball.
-    const fireMat = fadeMat(0xffaa33);
-    const fire = new THREE.Mesh(SPHERE_GEO, fireMat);
-    fire.scale.setScalar(0.2);
-    fire.position.copy(center);
-    this.scene.add(fire);
-    const objects: THREE.Object3D[] = [fire];
+    const k = THREE.MathUtils.clamp(splashRadius, 0.5, 2);
 
     let light: THREE.PointLight | null = null;
     if (withLight) {
@@ -372,42 +657,19 @@ export class Effects {
         light.position.copy(center);
         light.intensity = 4;
         this.scene.add(light);
-        objects.push(light);
+        this.add(
+          {
+            objects: [light],
+            animate: (age, l) => {
+              if (light) light.intensity = Math.max(0, 4 * (1 - age / l));
+            },
+          },
+          0.35,
+        );
       }
     }
 
-    this.add(
-      {
-        objects,
-        animate: (age, l) => {
-          const t = age / l;
-          fire.scale.setScalar(0.2 + (maxScale - 0.2) * t);
-          fireMat.opacity = Math.max(0, 1 - t);
-          if (light) light.intensity = Math.max(0, 4 * (1 - t));
-        },
-      },
-      0.35,
-    );
-
-    // Dark smoke rising and fading.
-    const smokeMat = fadeMat(0x333333, 0.7);
-    const smoke = new THREE.Mesh(SPHERE_GEO, smokeMat);
-    smoke.scale.setScalar(Math.max(maxScale * 0.5, 0.2));
-    smoke.position.copy(center);
-    this.scene.add(smoke);
-    const baseY = center.y;
-    this.add(
-      {
-        objects: [smoke],
-        animate: (age, l) => {
-          const t = age / l;
-          smoke.position.y = baseY + 1.2 * t;
-          smoke.scale.setScalar(Math.max(maxScale * 0.5, 0.2) * (1 + t));
-          smokeMat.opacity = Math.max(0, 0.7 * (1 - t));
-        },
-      },
-      1.2,
-    );
+    this.spawnExplosionBurst(center, k);
 
     // Scorch decal burned into the ground.
     if (withScorch) {
@@ -437,87 +699,59 @@ export class Effects {
     if (kill.enemyKind === 'infantry') {
       const p = pos.clone();
       p.y += 0.3;
-      this.spawnPuff(p, 0xb0a080, 0.1, 0.4, 0.5, 0.2);
+      this.spawnDust(p, color(0.69, 0.63, 0.5), 2);
     } else {
       this.spawnWreck(pos);
     }
   }
 
-  /** Burning wreck: a fire plus a column of dark smoke for three seconds. */
+  /** Burning wreck: an initial burst of flame and a column of dark smoke. */
   private spawnWreck(pos: THREE.Vector3): void {
     const center = pos.clone();
     center.y += 0.3;
-    const objects: THREE.Object3D[] = [];
 
-    const fireMat = fadeMat(0xff6622, 0.9);
-    const fire = new THREE.Mesh(SPHERE_GEO, fireMat);
-    fire.scale.setScalar(0.4);
-    fire.position.copy(center);
-    this.scene.add(fire);
-    objects.push(fire);
-
-    const puffs: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; delay: number; drift: number }> = [];
-    for (let i = 0; i < 4; i++) {
-      const mat = fadeMat(0x222222, 0);
-      const mesh = new THREE.Mesh(SPHERE_GEO, mat);
-      mesh.scale.setScalar(0.3);
-      mesh.position.copy(center);
-      this.scene.add(mesh);
-      objects.push(mesh);
-      puffs.push({ mesh, mat, delay: i * 0.3, drift: (i - 1.5) * 0.15 });
+    for (let i = 0; i < 10; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 0.5 + Math.random() * 1.5;
+      this.fireSystem.emit({
+        position: center,
+        velocity: new THREE.Vector3(
+          Math.cos(angle) * speed * 0.5,
+          0.8 + Math.random() * 1.2,
+          Math.sin(angle) * speed * 0.5,
+        ),
+        life: 0.4 + Math.random() * 0.5,
+        size0: 0.5,
+        size1: 0.15,
+        color0: color(1, 0.65, 0.2),
+        color1: color(0.7, 0.2, 0.02),
+        alpha0: 0.9,
+        alpha1: 0,
+        drag: 2,
+      });
     }
 
-    this.add(
-      {
-        objects,
-        animate: (age, l) => {
-          const ft = Math.min(1, age / 1);
-          fireMat.opacity = Math.max(0, 0.9 * (1 - ft));
-          fire.scale.setScalar(0.4 * (1 + 0.2 * Math.sin(age * 20)));
-          for (const puff of puffs) {
-            if (age < puff.delay) {
-              puff.mat.opacity = 0;
-              continue;
-            }
-            const t = Math.min(1, (age - puff.delay) / (l - puff.delay));
-            puff.mesh.position.y = center.y + 2 * t;
-            puff.mesh.position.x = center.x + puff.drift * t;
-            puff.mesh.scale.setScalar(0.3 + 0.5 * t);
-            puff.mat.opacity = Math.max(0, 0.75 * (1 - t));
-          }
-        },
-      },
-      3,
-    );
-  }
-
-  /** A small sphere that grows, rises and fades: dust or muzzle smoke. */
-  private spawnPuff(
-    pos: THREE.Vector3,
-    color: number,
-    startScale: number,
-    endScale: number,
-    life: number,
-    rise: number,
-  ): void {
-    const mat = fadeMat(color, 0.8);
-    const mesh = new THREE.Mesh(SPHERE_GEO, mat);
-    mesh.scale.setScalar(startScale);
-    mesh.position.copy(pos);
-    this.scene.add(mesh);
-    const baseY = pos.y;
-
-    this.add(
-      {
-        objects: [mesh],
-        animate: (age, l) => {
-          const t = age / l;
-          mesh.scale.setScalar(startScale + (endScale - startScale) * t);
-          mat.opacity = Math.max(0, 0.8 * (1 - t));
-          mesh.position.y = baseY + rise * t;
-        },
-      },
-      life,
-    );
+    for (let i = 0; i < 8; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const p = center.clone();
+      p.x += Math.cos(angle) * 0.2;
+      p.z += Math.sin(angle) * 0.2;
+      this.smokeSystem.emit({
+        position: p,
+        velocity: new THREE.Vector3(
+          Math.cos(angle) * 0.2,
+          1 + Math.random() * 0.5,
+          Math.sin(angle) * 0.2,
+        ),
+        life: 3 + Math.random(),
+        size0: 0.6,
+        size1: 2.2,
+        color0: color(0.18, 0.17, 0.16),
+        color1: color(0.08, 0.08, 0.08),
+        alpha0: 0.7,
+        alpha1: 0,
+        drag: 0.6,
+      });
+    }
   }
 }
