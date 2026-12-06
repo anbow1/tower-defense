@@ -6,13 +6,14 @@ import type { GameMap, Vec2 } from '../logic/map';
 import { TILE, headingAt, tileToWorld } from './coords';
 import { Terrain, setActiveTerrain } from './terrain';
 import { ModelLibrary } from './models';
+import { createGrass } from './vegetation/grass';
+import { createTrees } from './vegetation/trees';
 import { diffIds } from './sync';
 import type { EnemyKind } from '../logic/types';
 
 // Shared geometries and materials, created once for the whole game.
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 const UNIT_CYL = new THREE.CylinderGeometry(1, 1, 1, 10);
-const CONE = new THREE.ConeGeometry(1, 1, 8);
 
 // Enemy health bars: a dark background plane and a coloured foreground plane
 // whose origin sits on the left edge, so scaling x drains it to the right.
@@ -27,10 +28,6 @@ const BAR_YELLOW = new THREE.MeshBasicMaterial({ color: 0xd9c531 });
 const BAR_RED = new THREE.MeshBasicMaterial({ color: 0xd93a2b });
 
 const MAT = {
-  ground: new THREE.MeshStandardMaterial({ color: 0x4f6b32, roughness: 1 }),
-  path: new THREE.MeshStandardMaterial({ color: 0x6b5434, roughness: 1 }),
-  trunk: new THREE.MeshStandardMaterial({ color: 0x5a4632, roughness: 1 }),
-  leaf: new THREE.MeshStandardMaterial({ color: 0x2f5d2f, roughness: 1 }),
   sandbag: new THREE.MeshStandardMaterial({ color: 0x8f7f55, roughness: 1 }),
   pole: new THREE.MeshStandardMaterial({ color: 0x6e6e6e, roughness: 0.6, metalness: 0.4 }),
   flag: new THREE.MeshStandardMaterial({ color: 0x4b5320, roughness: 0.9, side: THREE.DoubleSide }),
@@ -54,15 +51,6 @@ function mixColor(c: [number, number, number], to: [number, number, number], m: 
 /** Fractional part of x. */
 function fract(x: number): number {
   return x - Math.floor(x);
-}
-
-/** Deterministic little LCG so the tree layout is the same every run. */
-function makeRandom(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
 }
 
 function mesh(
@@ -135,9 +123,10 @@ export class World {
 
   private buildStatic(): void {
     this.scene.add(this.buildTerrainMesh());
+    this.scene.add(createGrass(this.terrain));
+    this.scene.add(createTrees(this.terrain));
     this.buildSpawnMarker();
     this.buildBaseMarker();
-    this.buildTrees();
   }
 
   /**
@@ -225,44 +214,6 @@ export class World {
     g.add(mesh(UNIT_CYL, MAT.pole, 0.035, 2.2, 0.035, 0.55, 1.1, 0.55));
     g.add(mesh(UNIT_BOX, MAT.flag, 0.45, 0.28, 0.03, 0.55 + 0.24, 2.0, 0.55));
     this.scene.add(g);
-  }
-
-  private buildTrees(): void {
-    const rand = makeRandom(0x5eed1234);
-
-    // Candidate tiles: at least one tile away from any path tile.
-    const candidates: Array<[number, number]> = [];
-    for (let x = 0; x < this.map.width; x++) {
-      for (let y = 0; y < this.map.height; y++) {
-        let nearPath = false;
-        for (let dx = -1; dx <= 1 && !nearPath; dx++) {
-          for (let dy = -1; dy <= 1 && !nearPath; dy++) {
-            if (this.pathSet.has(`${x + dx},${y + dy}`)) nearPath = true;
-          }
-        }
-        if (!nearPath) candidates.push([x, y]);
-      }
-    }
-    // Fisher-Yates shuffle, then take up to 40.
-    for (let i = candidates.length - 1; i > 0; i--) {
-      const j = Math.floor(rand() * (i + 1));
-      [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
-    }
-
-    for (const [x, y] of candidates.slice(0, 40)) {
-      const c = this.tileCenter(x, y);
-      const tree = new THREE.Group();
-      tree.add(mesh(UNIT_CYL, MAT.trunk, 0.13, 0.5, 0.13, 0, 0.25, 0));
-      tree.add(mesh(CONE, MAT.leaf, 0.55, 1.3, 0.55, 0, 1.1, 0));
-      tree.position.set(
-        c.x + (rand() - 0.5) * 0.6,
-        this.terrain.heightAt(c.x, c.z),
-        c.z + (rand() - 0.5) * 0.6,
-      );
-      tree.rotation.y = rand() * Math.PI * 2;
-      tree.scale.setScalar(0.8 + rand() * 0.5);
-      this.scene.add(tree);
-    }
   }
 
   // -------------------------------------------------------------------------

@@ -7,6 +7,7 @@ import { CameraRig } from './render/cameraRig';
 import { CameraControls } from './render/cameraControls';
 import { BuildPreview } from './render/buildPreview';
 import { Effects } from './render/effects';
+import { windUniforms } from './render/vegetation/grass';
 import { BuildController } from './ui/buildController';
 import { Hud } from './ui/hud';
 import { PointerInput } from './ui/pointer';
@@ -28,8 +29,8 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.1;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x87ceeb); // sky blue
-scene.fog = new THREE.Fog(0x87ceeb, 70, 160);
+scene.background = new THREE.Color(0xa9c8de); // hazy sky, blends into the distant hills
+scene.fog = new THREE.Fog(0xa9c8de, 60, 150);
 
 /**
  * Show the loading text in #hud, load every .glb model, then start the game.
@@ -158,6 +159,7 @@ async function start(): Promise<void> {
     hud.update();
     preview.show(hoverTile ? controller.preview(hoverTile.x, hoverTile.y) : null, game.map);
     preview.showSelection(controller.selectedTower(), game.map);
+    windUniforms.uTime.value = now / 1000;
     renderer.render(scene, camera);
   }
   requestAnimationFrame(animate);
