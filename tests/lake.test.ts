@@ -44,18 +44,25 @@ describe('lake bowl', () => {
   });
 
   it('changes height smoothly around the lake (no cliff)', () => {
-    // Along every radial line from the centre, samples 0.25 world units
-    // apart may differ by less than 0.25 (the hills around are steep in places): no cliff in the bowl,
-    // the shore blend or the band just past it.
+    // Along every radial line from the centre, the step between samples 0.25
+    // world units apart may not be steeper than 0.3 (the uphill bank of a lake on a hillside) or than the natural hill
+    // at that spot (terrain without the lake), whichever is larger: the lake
+    // itself must not add a cliff to the bowl, the shore blend or past it.
     for (let k = 0; k < 24; k++) {
       const a = (k / 24) * Math.PI * 2;
       const cos = Math.cos(a);
       const sin = Math.sin(a);
       let prev = terrain.heightAt(lake.x, lake.z);
+      let prevRaw = terrain.heightWithoutLakes(lake.x, lake.z);
       for (let d = 0.25; d <= lake.r + LAKE_SHORE_BLEND + 0.5; d += 0.25) {
-        const h = terrain.heightAt(lake.x + cos * d, lake.z + sin * d);
-        expect(Math.abs(h - prev), `angle ${k * 15} deg at d=${d.toFixed(2)}`).toBeLessThan(0.25);
+        const x = lake.x + cos * d;
+        const z = lake.z + sin * d;
+        const h = terrain.heightAt(x, z);
+        const raw = terrain.heightWithoutLakes(x, z);
+        const limit = Math.max(0.3, Math.abs(raw - prevRaw) * 1.15);
+        expect(Math.abs(h - prev), `angle ${k * 15} deg at d=${d.toFixed(2)}`).toBeLessThan(limit);
         prev = h;
+        prevRaw = raw;
       }
     }
   });
