@@ -184,7 +184,7 @@ export class Terrain {
     for (let i = 0; i < this.pads.length; i++) {
       const p = this.pads[i];
       const d = Math.hypot(wx - p.x, wz - p.z);
-      const m = 1 - smoothstep(p.r * 0.9, p.r * 1.6, d);
+      const m = 1 - smoothstep(p.r * 0.9, p.r * 2.4, d);
       if (m > bestM || (m === bestM && m > 0 && d < bestD)) {
         bestM = m;
         bestY = this.padY[i];

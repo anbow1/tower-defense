@@ -124,10 +124,10 @@ describe('Terrain pads', () => {
     expect(spread).toBeLessThan(0.05);
   });
 
-  it('matches the no-pad terrain further than 1.6r from the pad', () => {
+  it('matches the no-pad terrain further than 2.4r from the pad', () => {
     const withPad = new Terrain(DEFAULT_MAP, 1337, [pad]);
     const without = new Terrain(DEFAULT_MAP);
-    const far = pad.r * 1.6 + 1;
+    const far = pad.r * 2.4 + 1;
     let checked = 0;
     for (let i = 0; i < 40 && checked < 12; i++) {
       const a = (i / 40) * Math.PI * 2;

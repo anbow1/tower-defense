@@ -37,6 +37,10 @@ function fadeMat(color: number, opacity = 1): THREE.MeshBasicMaterial {
   return mat;
 }
 
+/** Scorch decal: colour, starting opacity and the soft-edge sprite it uses. */
+const SCORCH_COLOR = 0x1a1612;
+const SCORCH_OPACITY = 0.55;
+
 /** Small helper for particle colours without long constructor calls. */
 function color(r: number, g: number, b: number): THREE.Color {
   return new THREE.Color(r, g, b);
@@ -60,6 +64,8 @@ export class Effects {
   private readonly fireSystem: ParticleSystem;
   /** Additive bright specks: explosion debris. */
   private readonly sparksSystem: ParticleSystem;
+  /** Soft blob sprite for scorch decals, so they fade out instead of cutting a hole. */
+  private readonly scorchTexture: THREE.Texture;
 
   constructor(scene: THREE.Scene, map: GameMap) {
     this.scene = scene;
@@ -79,6 +85,7 @@ export class Effects {
       texture: makeSoftTexture(32, 0, 3),
       blending: THREE.AdditiveBlending,
     });
+    this.scorchTexture = makeSoftTexture(64, 0.6, 7);
   }
 
   /** Enemy kinds whose shots are light (small tracer, no shell smoke). */
@@ -427,11 +434,11 @@ export class Effects {
           Math.sin(angle) * drift,
         ),
         life: 2.5 + Math.random() * 2,
-        size0: 1.0 * k,
-        size1: 4.5 * k,
-        color0: color(0.35, 0.33, 0.3),
-        color1: color(0.12, 0.12, 0.12),
-        alpha0: 0.75,
+        size0: 0.8 * k,
+        size1: 3.5 * k,
+        color0: color(0.42, 0.4, 0.37),
+        color1: color(0.22, 0.21, 0.2),
+        alpha0: 0.5,
         alpha1: 0,
         drag: 1,
       });
@@ -673,20 +680,21 @@ export class Effects {
 
     // Scorch decal burned into the ground.
     if (withScorch) {
-      const scorchMat = fadeMat(0x111111, 0.8);
+      const scorchMat = fadeMat(SCORCH_COLOR, SCORCH_OPACITY);
+      scorchMat.map = this.scorchTexture;
       scorchMat.polygonOffset = true;
       scorchMat.polygonOffsetFactor = -2;
       scorchMat.polygonOffsetUnits = -2;
       const scorch = new THREE.Mesh(CIRCLE_GEO, scorchMat);
       scorch.rotation.x = -Math.PI / 2;
       scorch.position.set(pos.x, groundHeight(pos.x, pos.z) + 0.04, pos.z);
-      scorch.scale.setScalar(splashRadius * TILE * 0.8);
+      scorch.scale.setScalar(splashRadius * TILE * 0.8 * 0.55);
       this.scene.add(scorch);
       this.add(
         {
           objects: [scorch],
           animate: (age, l) => {
-            scorchMat.opacity = Math.max(0, 0.8 * (1 - age / l));
+            scorchMat.opacity = Math.max(0, SCORCH_OPACITY * (1 - age / l));
           },
         },
         8,

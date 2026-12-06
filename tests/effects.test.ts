@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { EffectPool } from '../src/render/effectPool';
 import { Effects } from '../src/render/effects';
 import { World } from '../src/render/world';
+import { TILE } from '../src/render/coords';
 import { Game } from '../src/logic/game';
 import type { GameEvents } from '../src/logic/game';
 import type { EnemyShotEvent, KillEvent, ShotEvent, TowerDestroyedEvent } from '../src/logic/combat';
@@ -109,6 +110,54 @@ describe('Effects', () => {
     // Scorch marks and wrecks eventually fade away.
     for (let i = 0; i < 400; i++) effects.update(0.1);
     expect(scene.children.length).toBe(before);
+  });
+
+  it('paints a soft scorch decal and light explosion smoke', () => {
+    const scene = new THREE.Scene();
+    const game = new Game();
+    const world = new World(scene, game);
+    const tower = game.buildTower('mg', 5, 5);
+    expect(tower).not.toBeNull();
+    world.sync();
+
+    const effects = new Effects(scene, game.map);
+    const events: GameEvents = {
+      shots: [],
+      kills: [],
+      enemyShots: [],
+      towersDestroyed: [{ towerId: tower!.id, towerKind: 'mg', x: 5, y: 5, enemyId: 1 }],
+      spawned: [],
+      leaked: [],
+      waveCleared: null,
+    };
+    effects.handle(events, world);
+
+    // Scorch: a soft sprite (map), dark brown, half transparent, 0.55x the old size.
+    const scorch = scene.children.find(
+      (o) => o instanceof THREE.Mesh && o.geometry.type === 'CircleGeometry',
+    ) as THREE.Mesh | undefined;
+    expect(scorch).toBeDefined();
+    const mat = scorch!.material as THREE.MeshBasicMaterial;
+    expect(mat.map).not.toBeNull();
+    expect(mat.color.getHex()).toBe(0x1a1612);
+    expect(mat.opacity).toBeCloseTo(0.55, 5);
+    expect(scorch!.scale.x).toBeCloseTo(1.5 * TILE * 0.8 * 0.55, 5);
+
+    // Explosion smoke: light grey puffs that start at alpha 0.5, not dark and solid.
+    const smokeAlphas: number[] = [];
+    for (const child of scene.children) {
+      if (!(child instanceof THREE.Points)) continue;
+      const colors = child.geometry.getAttribute('color') as THREE.BufferAttribute;
+      const alphas = child.geometry.getAttribute('alpha') as THREE.BufferAttribute;
+      for (let i = 0; i < alphas.array.length; i++) {
+        const [r, g, b] = [colors.array[i * 3], colors.array[i * 3 + 1], colors.array[i * 3 + 2]];
+        if (Math.abs(r - 0.42) < 0.001 && Math.abs(g - 0.4) < 0.001 && Math.abs(b - 0.37) < 0.001) {
+          smokeAlphas.push(alphas.array[i]);
+        }
+      }
+    }
+    expect(smokeAlphas.length).toBeGreaterThan(0);
+    for (const alpha of smokeAlphas) expect(alpha).toBeCloseTo(0.5, 5);
   });
 
   it('syncBurning spawns smoke over time and stops after the id is removed', () => {

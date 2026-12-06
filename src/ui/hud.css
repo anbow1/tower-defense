@@ -165,6 +165,12 @@
   font-weight: bold;
 }
 
+/* Sell armed: the button turns red until the player confirms or times out. */
+#hud button.hud-confirm,
+#hud button.hud-confirm:hover {
+  background: #8a2a20;
+}
+
 /* Help line, bottom left */
 .hud-help {
   position: absolute;

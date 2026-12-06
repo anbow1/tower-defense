@@ -226,7 +226,9 @@ export class Hud {
     // Selected tower panel.
     const tower = this.controller.selectedTower();
     const key = tower
-      ? `${tower.id}:${tower.level}:${tower.kills}:${Math.ceil(tower.hp)}:${tower.destroyed}`
+      ? `${tower.id}:${tower.level}:${tower.kills}:${Math.ceil(tower.hp)}:${tower.destroyed}:${
+          this.controller.isSellPending() ? 1 : 0
+        }`
       : '';
     if (key !== this.lastPanelKey) {
       this.lastPanelKey = key;
@@ -278,7 +280,16 @@ export class Hud {
       this.repairButton.style.display = '';
       this.repairButton.textContent = `Repair ${repair} (R)`;
     }
-    this.sellButton.textContent = `Sell (X) +${this.game.buildings.sellValue(tower)}`;
+
+    // While a sell is armed the button asks for the confirmation instead.
+    const sellValue = this.game.buildings.sellValue(tower);
+    if (this.controller.isSellPending()) {
+      this.sellButton.textContent = `Confirm sell ${sellValue}`;
+      this.sellButton.classList.add('hud-confirm');
+    } else {
+      this.sellButton.textContent = `Sell (X) +${sellValue}`;
+      this.sellButton.classList.remove('hud-confirm');
+    }
   }
 
   /** Create an element, set class and text, append it to `parent`. */

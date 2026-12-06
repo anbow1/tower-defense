@@ -161,17 +161,74 @@ describe('BuildController', () => {
     expect(tower.level).toBe(0);
   });
 
-  it('sells the selected tower, pays out and clears the selection', () => {
+  it('sells the selected tower after confirmation, pays out and clears the selection', () => {
     const tower = game.buildTower('mg', 1, 1)!;
     controller.click(1, 1);
     const value = game.buildings.sellValue(tower);
     const before = game.wallet.points;
 
+    expect(controller.sellSelected()).toBe(`Press X again to sell for ${value}`);
     expect(controller.sellSelected()).toBe(`Sold for ${value}`);
     expect(game.buildings.towerAt(1, 1)).toBeUndefined();
     expect(game.wallet.points).toBe(before + value);
     expect(controller.selectedTowerId).toBeNull();
     expect(controller.selectedTower()).toBeUndefined();
+  });
+
+  it('one sell call only arms the sell and leaves the tower standing', () => {
+    const tower = game.buildTower('mg', 1, 1)!;
+    controller.click(1, 1);
+    const value = game.buildings.sellValue(tower);
+    const before = game.wallet.points;
+
+    expect(controller.sellSelected()).toBe(`Press X again to sell for ${value}`);
+    expect(game.buildings.towerAt(1, 1)).toBeDefined();
+    expect(game.wallet.points).toBe(before);
+    expect(controller.isSellPending()).toBe(true);
+  });
+
+  it('a second sell call within 3 s sells the tower', () => {
+    const tower = game.buildTower('mg', 1, 1)!;
+    controller.click(1, 1);
+    const value = game.buildings.sellValue(tower);
+    const before = game.wallet.points;
+
+    controller.sellSelected();
+    expect(controller.sellSelected()).toBe(`Sold for ${value}`);
+    expect(game.buildings.towerAt(1, 1)).toBeUndefined();
+    expect(game.wallet.points).toBe(before + value);
+    expect(controller.isSellPending()).toBe(false);
+  });
+
+  it('a sell confirmed after 3 s starts over', () => {
+    let clock = 5000;
+    const ctrl = new BuildController(game, () => clock);
+    const tower = game.buildTower('mg', 1, 1)!;
+    ctrl.click(1, 1);
+    const value = game.buildings.sellValue(tower);
+
+    expect(ctrl.sellSelected()).toBe(`Press X again to sell for ${value}`);
+    clock += 3001; // past the confirmation window
+    expect(ctrl.sellSelected()).toBe(`Press X again to sell for ${value}`);
+    expect(game.buildings.towerAt(1, 1)).toBeDefined();
+
+    // Re-armed: the next call, well inside the window, sells.
+    expect(ctrl.sellSelected()).toBe(`Sold for ${value}`);
+    expect(game.buildings.towerAt(1, 1)).toBeUndefined();
+  });
+
+  it('selecting another tower clears the pending sell', () => {
+    game.buildTower('mg', 1, 1);
+    game.buildTower('mg', 2, 2);
+    controller.click(1, 1);
+    expect(controller.sellSelected()).toMatch(/^Press X again/);
+    expect(controller.isSellPending()).toBe(true);
+
+    controller.click(2, 2);
+    expect(controller.isSellPending()).toBe(false);
+    expect(controller.sellSelected()).toMatch(/^Press X again/);
+    expect(game.buildings.towerAt(1, 1)).toBeDefined();
+    expect(game.buildings.towerAt(2, 2)).toBeDefined();
   });
 
   it('sellSelected does nothing without a selection', () => {
@@ -233,18 +290,20 @@ describe('BuildController', () => {
     expect(controller.selectedTowerId).toBeNull();
   });
 
-  it('KeyU upgrades and KeyX / Delete sell the selection', () => {
+  it('KeyU upgrades and KeyX / Delete sell the selection after confirming', () => {
     const tower = game.buildTower('mg', 1, 1)!;
     controller.click(1, 1);
     expect(controller.handleKey('KeyU')).toBe('Upgraded to level 2');
     expect(tower.level).toBe(1);
 
+    expect(controller.handleKey('KeyX')).toMatch(/^Press X again/);
     expect(controller.handleKey('KeyX')).toMatch(/^Sold for /);
     expect(game.buildings.towerAt(1, 1)).toBeUndefined();
     expect(controller.selectedTowerId).toBeNull();
 
     game.buildTower('mg', 2, 2);
     controller.click(2, 2);
+    expect(controller.handleKey('Delete')).toMatch(/^Press X again/);
     expect(controller.handleKey('Delete')).toMatch(/^Sold for /);
     expect(game.buildings.towerAt(2, 2)).toBeUndefined();
   });

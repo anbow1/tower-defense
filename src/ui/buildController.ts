@@ -20,6 +20,9 @@ export interface Preview {
 /** Tower tools in hotbar order (Digit1..Digit4). */
 const TOWER_TOOLS: readonly TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer'];
 
+/** How long an armed sell stays valid, in milliseconds of wall clock. */
+const SELL_CONFIRM_MS = 3000;
+
 /**
  * Turns mouse clicks and key presses into game actions: building, upgrading,
  * repairing, selling, selecting and starting waves. Pure logic, no DOM, no
@@ -29,22 +32,51 @@ export class BuildController {
   tool: Tool = null;
   selectedTowerId: number | null = null;
 
-  private readonly game: Game;
+  /** Tower whose sell is armed, waiting for a second confirmation. */
+  pendingSellId: number | null = null;
+  /** When `pendingSellId` was armed, in `now()` units (milliseconds). */
+  pendingSellTime = 0;
 
-  constructor(game: Game) {
+  private readonly game: Game;
+  /** Wall clock in ms; injectable so tests can age the confirmation window. */
+  private readonly now: () => number;
+
+  constructor(game: Game, now: () => number = () => Date.now()) {
     this.game = game;
+    this.now = now;
   }
 
   /** Pick a tool for the mouse. Clears any tower selection. */
   selectTool(tool: Tool): void {
     this.tool = tool;
     this.selectedTowerId = null;
+    this.clearPendingSell();
   }
 
   /** Drop the current tool and selection. */
   cancel(): void {
     this.tool = null;
     this.selectedTowerId = null;
+    this.clearPendingSell();
+  }
+
+  /** True while the selected tower's sell is armed and still within the window. */
+  isSellPending(): boolean {
+    return this.sellArmed(this.selectedTowerId);
+  }
+
+  /** Whether a sell for tower `id` was armed recently enough to confirm. */
+  private sellArmed(id: number | null): boolean {
+    return (
+      id !== null &&
+      this.pendingSellId === id &&
+      this.now() - this.pendingSellTime < SELL_CONFIRM_MS
+    );
+  }
+
+  private clearPendingSell(): void {
+    this.pendingSellId = null;
+    this.pendingSellTime = 0;
   }
 
   /**
@@ -94,6 +126,7 @@ export class BuildController {
       if (!this.game.buildings.canPlaceWire(x, y)) return 'Cannot build here';
       if (!this.game.wallet.canAfford(BARBED_WIRE.cost)) return 'Not enough points';
       const wire = this.game.buildWire(x, y);
+      if (wire) this.clearPendingSell();
       return wire ? 'Barbed wire placed' : 'Cannot build here';
     }
     if (this.tool !== null) {
@@ -101,10 +134,14 @@ export class BuildController {
       const cost = TOWERS[this.tool].levels[0].cost;
       if (!this.game.wallet.canAfford(cost)) return 'Not enough points';
       const tower = this.game.buildTower(this.tool, x, y);
+      if (tower) this.clearPendingSell();
       return tower ? `Built ${TOWERS[this.tool].name}` : 'Cannot build here';
     }
     const tower = this.game.buildings.towerAt(x, y);
-    this.selectedTowerId = tower ? tower.id : null;
+    const id = tower ? tower.id : null;
+    // Selecting a different tower (or nothing) drops any armed sell.
+    if (id !== this.selectedTowerId) this.clearPendingSell();
+    this.selectedTowerId = id;
     return '';
   }
 
@@ -117,6 +154,7 @@ export class BuildController {
     if (cost === null) return 'Max level';
     if (!this.game.wallet.canAfford(cost)) return 'Not enough points';
     if (!this.game.upgradeTower(tower)) return 'Not enough points';
+    this.clearPendingSell();
     return `Upgraded to level ${tower.level + 1}`;
   }
 
@@ -127,14 +165,25 @@ export class BuildController {
     const cost = repairCost(tower);
     if (cost === 0) return 'Nothing to repair';
     if (!this.game.repairTower(tower)) return 'Not enough points';
+    this.clearPendingSell();
     return `Repaired for ${cost}`;
   }
 
-  /** Sell the selected tower and clear the selection. '' when none selected. */
+  /**
+   * Sell the selected tower. The first call only arms the sell and asks the
+   * player to confirm; a second call on the same tower within
+   * `SELL_CONFIRM_MS` sells it and clears the selection. '' when none selected.
+   */
   sellSelected(): string {
     const tower = this.selectedTower();
     if (!tower) return '';
+    if (!this.sellArmed(tower.id)) {
+      this.pendingSellId = tower.id;
+      this.pendingSellTime = this.now();
+      return `Press X again to sell for ${this.game.buildings.sellValue(tower)}`;
+    }
     const value = this.game.sellTower(tower);
+    this.clearPendingSell();
     if (value <= 0) return '';
     this.selectedTowerId = null;
     return `Sold for ${value}`;
