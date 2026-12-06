@@ -133,13 +133,18 @@
     "credit": "[Sandbags](https://sketchfab.com/3d-models/sandbags-17f28fa711a44f5694a5bcf3a9d96899) by VyrianStudios, CC BY 4.0"
   },
   "crew_soldier": {
-    "file": "downloads/british_army_soldier_ww2.glb",
-    "height": 1,
+    "file": "downloads/soldier_crouched_alert_anim.glb",
+    "height": 0.72,
     "yaw": 90,
     "maxTris": 2500,
     "maxTexture": 512,
+    "exclude": [
+      "ak74ux",
+      "Cube",
+      "Icosphere"
+    ],
     "outDir": "tools/blender/external/build",
-    "credit": "[British Army Soldier WW2](https://sketchfab.com/3d-models/british-army-soldier-ww2-c3d6038952914362b897138deda762ef) by George Jakeli, CC BY 4.0"
+    "credit": "[Soldier crouched alert anim](https://sketchfab.com/) by britdawgmasterfunk, CC BY 4.0"
   },
   "decor_church": {
     "file": "downloads/church-ruins-x-st.jonas.glb",

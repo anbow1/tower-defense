@@ -135,6 +135,23 @@ def _apply_armatures(meshes, pose):
                 bpy.ops.object.modifier_apply(modifier=mod.name)
 
 
+def _bake_animation_pose():
+    """Advance the scene to the first frame of any armature action.
+
+    Baking an armature modifier captures the pose at the current frame, so a
+    rigged model whose pose lives in its action must have the action evaluated
+    first, or the mesh would be baked in its bind pose.
+    """
+    for obj in bpy.data.objects:
+        if obj.type != 'ARMATURE' or not obj.animation_data:
+            continue
+        action = obj.animation_data.action
+        if action is None:
+            continue
+        bpy.context.scene.frame_set(int(action.frame_range[0]) + 1)
+        return
+
+
 def _prepare(cfg):
     """Unparent, bake transforms, drop non-mesh objects; return the meshes."""
     meshes = [obj for obj in bpy.data.objects if obj.type == 'MESH']
@@ -147,6 +164,7 @@ def _prepare(cfg):
             obj.hide_set(False)
         except RuntimeError:
             pass  # not in the current view layer, nothing to unhide
+    _bake_animation_pose()
     _apply_armatures(meshes, cfg.get('pose') or {})
     _select(meshes)
     bpy.ops.object.parent_clear(type='CLEAR_KEEP_TRANSFORM')
