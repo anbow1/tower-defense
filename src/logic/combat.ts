@@ -1,0 +1,189 @@
+import { BARBED_WIRE, ENEMIES } from './data';
+import { enemyPosition } from './enemy';
+import type { Enemy } from './enemy';
+import { towerStats } from './buildings';
+import type { Buildings, Tower } from './buildings';
+import type { GameMap, Vec2 } from './map';
+import type { EnemyKind, TowerKind } from './types';
+
+/**
+ * Armor at or above which a vehicle rolls over wire instead of being stopped
+ * by it. Light tanks and up crush it; soft skins and halftracks do not.
+ */
+export const WIRE_CRUSH_ARMOR = 20;
+
+/** How much one second of dragging along a wire costs it, in hp. */
+export const WIRE_WEAR_PER_SECOND = 10;
+
+/**
+ * Flat damage reduction is a threshold, not a subtraction: a shell only bites
+ * once its penetration matches the plate. Below that threshold a hit still
+ * does something, but very little.
+ */
+export function effectiveDamage(damage: number, penetration: number, armor: number): number {
+  if (armor <= 0 || penetration >= armor) return damage;
+  return damage * 0.5 * (penetration / armor) ** 2;
+}
+
+/** Straight-line distance between two points, in tiles. */
+export function distance(a: Vec2, b: Vec2): number {
+  return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+/**
+ * The enemy the tower should shoot: alive, in range, and furthest along the
+ * path, so the threat nearest the base goes first. Ties break on lower id.
+ */
+export function findTarget(tower: Tower, enemies: Enemy[], map: GameMap): Enemy | null {
+  const { range } = towerStats(tower);
+  let best: Enemy | null = null;
+
+  for (const enemy of enemies) {
+    if (!enemy.alive) continue;
+    if (distance(enemyPosition(enemy, map), tower) > range) continue;
+    if (
+      best === null ||
+      enemy.distance > best.distance ||
+      (enemy.distance === best.distance && enemy.id < best.id)
+    ) {
+      best = enemy;
+    }
+  }
+
+  return best;
+}
+
+export interface ShotEvent {
+  towerId: number;
+  towerKind: TowerKind;
+  targetId: number;
+  /** Muzzle of the tower, in tile space. */
+  from: Vec2;
+  /** Where the shot landed. */
+  to: Vec2;
+  splashRadius: number;
+}
+
+export interface KillEvent {
+  enemyId: number;
+  enemyKind: EnemyKind;
+  towerId: number;
+  /** Points the player earns for this kill. */
+  reward: number;
+  position: Vec2;
+}
+
+/** Everything one tick of tower fire produced. */
+export interface CombatResult {
+  shots: ShotEvent[];
+  kills: KillEvent[];
+}
+
+/**
+ * Hit `enemy` for `damage`. Returns true when this hit is the killing blow.
+ * An already dead enemy takes nothing more.
+ */
+export function applyHit(enemy: Enemy, damage: number, penetration: number): boolean {
+  if (!enemy.alive) return false;
+
+  enemy.hp -= effectiveDamage(damage, penetration, enemy.armor);
+  if (enemy.hp > 0) return false;
+
+  enemy.hp = 0;
+  enemy.alive = false;
+  return true;
+}
+
+/**
+ * Advance every tower by `dt` and fire whatever is ready. Each tower fires at
+ * most once per call. Splash towers hurt everyone near the target, and each
+ * victim is measured against its own armor.
+ */
+export function updateTowers(
+  buildings: Buildings,
+  enemies: Enemy[],
+  map: GameMap,
+  dt: number,
+): CombatResult {
+  const shots: ShotEvent[] = [];
+  const kills: KillEvent[] = [];
+
+  for (const tower of buildings.towers) {
+    tower.cooldown = Math.max(0, tower.cooldown - dt);
+    if (tower.cooldown > 0) continue;
+
+    const target = findTarget(tower, enemies, map);
+    if (!target) continue;
+
+    const stats = towerStats(tower);
+    const targetPos = enemyPosition(target, map);
+
+    shots.push({
+      towerId: tower.id,
+      towerKind: tower.kind,
+      targetId: target.id,
+      from: { x: tower.x, y: tower.y },
+      to: targetPos,
+      splashRadius: stats.splashRadius,
+    });
+    tower.cooldown = 1 / stats.fireRate;
+
+    for (const victim of victimsOf(stats.splashRadius, target, enemies, map, targetPos)) {
+      if (!applyHit(victim, stats.damage, stats.penetration)) continue;
+      tower.kills += 1;
+      kills.push({
+        enemyId: victim.id,
+        enemyKind: victim.kind,
+        towerId: tower.id,
+        reward: ENEMIES[victim.kind].reward,
+        position: enemyPosition(victim, map),
+      });
+    }
+  }
+
+  return { shots, kills };
+}
+
+/**
+ * Who a shot damages: the target alone for a direct-hit gun, or every living
+ * enemy inside the blast for a mortar or howitzer.
+ */
+function victimsOf(
+  splashRadius: number,
+  target: Enemy,
+  enemies: Enemy[],
+  map: GameMap,
+  targetPos: Vec2,
+): Enemy[] {
+  if (splashRadius <= 0) return [target];
+  return enemies.filter(
+    (enemy) => enemy.alive && distance(enemyPosition(enemy, map), targetPos) <= splashRadius,
+  );
+}
+
+/**
+ * The speed factor to hand `moveEnemy` for this tick.
+ *
+ * Wire only acts on the tile the enemy is standing on. Armored vehicles crush
+ * it outright; everyone else is slowed while the wire wears out under them.
+ */
+export function wireEffect(
+  enemy: Enemy,
+  buildings: Buildings,
+  map: GameMap,
+  dt: number,
+): number {
+  if (!enemy.alive) return 1;
+
+  const position = enemyPosition(enemy, map);
+  const wire = buildings.wireAt(Math.round(position.x), Math.round(position.y));
+  if (!wire) return 1;
+
+  if (enemy.armor >= WIRE_CRUSH_ARMOR) {
+    buildings.removeWire(wire);
+    return 1;
+  }
+
+  buildings.damageWire(wire, WIRE_WEAR_PER_SECOND * dt);
+  return BARBED_WIRE.slowFactor;
+}
