@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Game, MAX_STEP, WAVE_CLEAR_BONUS_BASE } from './logic/game';
 import { World } from './render/world';
-import { ModelLibrary, DECOR_KEYS, WALL_KEYS, allModelKeys, loadModelLibrary } from './render/models';
+import { ModelLibrary, DECOR_KEYS, PROP_KEYS, WALL_KEYS, allModelKeys, loadModelLibrary } from './render/models';
 import { TILE } from './render/coords';
 import { CameraRig } from './render/cameraRig';
 import { CameraControls } from './render/cameraControls';
@@ -54,9 +54,9 @@ async function start(): Promise<void> {
   }
 
   // Loading text, updated as each model file settles. The loader also fetches
-  // the scenery and wall models, so the total is every game key plus every
-  // decor and wall key.
-  const total = allModelKeys().length + DECOR_KEYS.length + WALL_KEYS.length;
+  // the scenery, wall and prop models, so the total is every game key plus
+  // every decor, wall and prop key.
+  const total = allModelKeys().length + DECOR_KEYS.length + WALL_KEYS.length + PROP_KEYS.length;
   const loading = document.createElement('div');
   loading.id = 'loading';
   loading.textContent = `Loading models... 0 / ${total}`;

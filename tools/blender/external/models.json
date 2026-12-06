@@ -141,6 +141,30 @@
     },
     "credit": "[WW2 Panzergrenadier 2k](https://sketchfab.com/3d-models/ww2-panzergrenadier-2k-cc0-6a104431bcb8400080b79446ec019696) by britdawgmasterfunk, CC BY 4.0"
   },
+  "rifle": {
+    "file": "downloads/british_army_soldier_ww2.glb",
+    "exclude": [
+      "SHOE",
+      "T_Shirt",
+      "BAG",
+      "BELT",
+      "SKTCH",
+      "HELMET",
+      "Skull",
+      "Pants",
+      "SLD"
+    ],
+    "rotate": [
+      0,
+      90,
+      0
+    ],
+    "length": 1.0,
+    "yaw": 0,
+    "maxTris": 1500,
+    "maxTexture": 256,
+    "credit": "[British Army Soldier WW2](https://sketchfab.com/) by unknown author, CC BY 4.0"
+  },
   "gun_mg": {
     "file": "downloads/mg.glb",
     "length": 0.45,

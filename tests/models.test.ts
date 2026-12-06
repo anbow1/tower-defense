@@ -6,7 +6,7 @@ import path from 'node:path';
 import { Game } from '../src/logic/game';
 import { createEnemy } from '../src/logic/enemy';
 import type { TowerKind } from '../src/logic/types';
-import { DECOR_KEYS, ENEMY_KINDS, ModelLibrary, WALL_KEYS, allModelKeys, towerModelKey } from '../src/render/models';
+import { DECOR_KEYS, ENEMY_KINDS, ModelLibrary, PROP_KEYS, WALL_KEYS, allModelKeys, towerModelKey } from '../src/render/models';
 import { ENEMY_SCALE, World } from '../src/render/world';
 import { readGlb } from './helpers/glb';
 
@@ -109,6 +109,29 @@ describe('WALL_KEYS', () => {
   });
 });
 
+describe('PROP_KEYS', () => {
+  it('lists the prop keys, none of them a game, scenery or wall key', () => {
+    expect(PROP_KEYS).toEqual(['rifle']);
+    for (const key of PROP_KEYS) {
+      expect(allModelKeys()).not.toContain(key);
+      expect(DECOR_KEYS).not.toContain(key);
+      expect(WALL_KEYS).not.toContain(key);
+      expect(existsSync(path.join(MODELS_DIR, `${key}.glb`)), `${key}.glb is missing`).toBe(true);
+    }
+  });
+
+  it('rifle.glb is 1.0 long along X and thin in Y and Z', () => {
+    const gltf = readGlb(path.join(MODELS_DIR, 'rifle.glb'));
+    const primitive = gltf.meshes[0].primitives[0];
+    const pos = gltf.accessors[primitive.attributes.POSITION];
+    const [minX, minY, minZ] = pos.min;
+    const [maxX, maxY, maxZ] = pos.max;
+    expect(maxX - minX).toBeCloseTo(1.0, 2);
+    expect(maxY - minY).toBeLessThan(0.2);
+    expect(maxZ - minZ).toBeLessThan(0.2);
+  });
+});
+
 describe('towerModelKey', () => {
   it('builds the key and clamps the level to 0..2', () => {
     expect(towerModelKey('mg', 5)).toBe('mg_2');
@@ -168,6 +191,86 @@ describe('ModelLibrary', () => {
     const barrel = clone.getObjectByName('barrel') as THREE.Mesh;
     expect(barrel.geometry).toBe(templateBarrel.geometry);
     expect(barrel.material).toBe(templateBarrel.material);
+  });
+});
+
+describe('enemy weapons and riders', () => {
+  /** A stand-in for the infantry .glb: a group with the right hand bone. */
+  function makeInfantryTemplate(): THREE.Group {
+    const hand = new THREE.Bone();
+    hand.name = 'mixamorigRightHand';
+    const template = new THREE.Group();
+    template.name = 'infantry';
+    template.add(hand);
+    return template;
+  }
+
+  /** A stand-in for rifle.glb: a box 1.0 long along X. */
+  function makeRifleTemplate(): THREE.Mesh {
+    const rifle = new THREE.Mesh(
+      new THREE.BoxGeometry(1, 0.05, 0.05),
+      new THREE.MeshStandardMaterial(),
+    );
+    rifle.name = 'rifle';
+    return rifle;
+  }
+
+  /** A stand-in for the motorcycle .glb: an empty group. */
+  function makeMotorcycleTemplate(): THREE.Group {
+    const template = new THREE.Group();
+    template.name = 'motorcycle';
+    return template;
+  }
+
+  it('gives infantry a rifle in the hand bone', () => {
+    const library = new ModelLibrary(
+      new Map<string, THREE.Object3D>([
+        ['infantry', makeInfantryTemplate()],
+        ['rifle', makeRifleTemplate()],
+      ]),
+    );
+    const enemy = library.enemy('infantry');
+    const hand = enemy.getObjectByName('mixamorigRightHand');
+    expect(hand).toBeDefined();
+    const rifle = hand!.getObjectByName('rifle');
+    expect(rifle).toBeDefined();
+    expect(rifle!.parent).toBe(hand);
+    // The rifle file is 1.0 long and the bone world scale is 1 here, so the
+    // local scale is the target length.
+    expect(rifle!.scale.x).toBeCloseTo(0.22, 5);
+  });
+
+  it('puts a driver and a sidecar passenger on the motorcycle', () => {
+    const library = new ModelLibrary(
+      new Map<string, THREE.Object3D>([
+        ['infantry', makeInfantryTemplate()],
+        ['motorcycle', makeMotorcycleTemplate()],
+        ['rifle', makeRifleTemplate()],
+      ]),
+    );
+    const motorcycle = library.enemy('motorcycle');
+    const driver = motorcycle.getObjectByName('rider_0');
+    const passenger = motorcycle.getObjectByName('rider_1');
+    expect(driver).toBeDefined();
+    expect(passenger).toBeDefined();
+    expect(driver!.parent).toBe(motorcycle);
+    expect(passenger!.parent).toBe(motorcycle);
+    // Each rider is a posed infantry clone and holds the rifle too.
+    expect(driver!.getObjectByName('mixamorigRightHand')?.getObjectByName('rifle')).toBeDefined();
+    expect(passenger!.getObjectByName('mixamorigRightHand')?.getObjectByName('rifle')).toBeDefined();
+  });
+
+  it('leaves infantry without a rifle when the prop is not loaded', () => {
+    const library = new ModelLibrary(new Map([['infantry', makeInfantryTemplate()]]));
+    const enemy = library.enemy('infantry');
+    expect(enemy.getObjectByName('rifle')).toBeUndefined();
+  });
+
+  it('leaves the motorcycle riderless when infantry is not loaded', () => {
+    const library = new ModelLibrary(new Map([['motorcycle', makeMotorcycleTemplate()]]));
+    const motorcycle = library.enemy('motorcycle');
+    expect(motorcycle.getObjectByName('rider_0')).toBeUndefined();
+    expect(motorcycle.getObjectByName('rider_1')).toBeUndefined();
   });
 });
 
