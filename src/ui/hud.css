@@ -121,6 +121,30 @@
   border-color: #b59a5b;
 }
 
+/* Small group labels inside the build bar ('1. Fortify', '2. Units'). */
+.hud-group-label {
+  color: #cfc9a8;
+  font-size: 11px;
+  margin: 0 2px 0 6px;
+  white-space: nowrap;
+}
+
+.hud-group-label:first-child {
+  margin-left: 0;
+}
+
+/* The repair-walls button carries its cost in a span; kept subtle so the
+   button reads as one action, and it vanishes at 0. */
+.hud-hidden-cost {
+  font-size: 11px;
+  color: #cfc9a8;
+  margin-left: 4px;
+}
+
+.hud-hidden-cost:empty {
+  display: none;
+}
+
 /* V2 rocket box, top left under the status bar (clear of the build bar) */
 .hud-strike {
   position: absolute;

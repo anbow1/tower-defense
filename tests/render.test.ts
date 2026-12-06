@@ -232,8 +232,8 @@ describe('World', () => {
     world.sync();
     // Rubble: flattened, spread wider, darkened.
     expect(obj.scale.x).toBe(1);
-    expect(obj.scale.y).toBeCloseTo(0.3);
-    expect(obj.scale.z).toBeCloseTo(1.25);
+    expect(obj.scale.y).toBeCloseTo(0.4);
+    expect(obj.scale.z).toBeCloseTo(2.4);
     let hasBurnt = false;
     obj.traverse((o) => {
       const m = (o as THREE.Mesh).material;
@@ -245,8 +245,8 @@ describe('World', () => {
     expect(game.repairWall(wall!)).toBe(true);
     world.sync();
     expect(obj.scale.x).toBe(1);
-    expect(obj.scale.y).toBe(1);
-    expect(obj.scale.z).toBe(1);
+    expect(obj.scale.y).toBeCloseTo(1.5);
+    expect(obj.scale.z).toBeCloseTo(1.8);
     obj.traverse((o) => {
       const m = (o as THREE.Mesh).material;
       if (m && !Array.isArray(m)) expect(originalMats.has(m)).toBe(true);

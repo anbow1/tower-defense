@@ -89,6 +89,11 @@ export function wallTransform(wall: { x: number; y: number; side: 'N' | 'W' }): 
 /** How far a wall sinks into the ground, world units. */
 const WALL_SINK = 0.05;
 
+/** Intact wall scale: the model is thin, so it is drawn taller and thicker to read from the camera. */
+const WALL_SCALE = { y: 1.5, z: 1.8 };
+/** Rubble scale: flat and spread wide. */
+const WALL_RUBBLE_SCALE = { y: 0.4, z: 2.4 };
+
 // Enemy health bars: a dark background plane and a coloured foreground plane
 // whose origin sits on the left edge, so scaling x drains it to the right.
 const BAR_WIDTH = 1.2;
@@ -953,6 +958,7 @@ diffuseColor.rgb *= vColor.rgb * detail;
       let entry = this.walls.get(wall.id);
       if (!entry) {
         const object = this.models.wall();
+        object.scale.set(1, WALL_SCALE.y, WALL_SCALE.z);
         // Match the shadow flags loaded models get from the loader, so the
         // placeholder fallback casts and receives shadows too.
         object.traverse((child) => {
@@ -985,7 +991,7 @@ diffuseColor.rgb *= vColor.rgb * detail;
       if (!m.userData.originalMaterial) m.userData.originalMaterial = m.material;
       m.material = this.burntMaterial(m.userData.originalMaterial as THREE.Material);
     });
-    entry.object.scale.set(1, 0.3, 1.25);
+    entry.object.scale.set(1, WALL_RUBBLE_SCALE.y, WALL_RUBBLE_SCALE.z);
   }
 
   /** Put a repaired wall's original materials and full size back. */
@@ -996,6 +1002,6 @@ diffuseColor.rgb *= vColor.rgb * detail;
       const original = m.userData.originalMaterial as THREE.Material | undefined;
       if (original) m.material = original;
     });
-    entry.object.scale.set(1, 1, 1);
+    entry.object.scale.set(1, WALL_SCALE.y, WALL_SCALE.z);
   }
 }

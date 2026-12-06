@@ -1,10 +1,11 @@
 import './hud.css';
-import { repairCost } from '../logic/buildings';
-import type { Tower } from '../logic/buildings';
-import { BARBED_WIRE, TOWERS } from '../logic/data';
+import { repairCost, wallRepairCost } from '../logic/buildings';
+import type { Tower, Wall } from '../logic/buildings';
+import { BARBED_WIRE, SANDBAG_WALL, TOWERS } from '../logic/data';
 import { MAX_WAVES } from '../logic/game';
 import type { Game, GamePhase } from '../logic/game';
 import { ROCKET_COST } from '../logic/strike';
+import { damagedWallsCost } from './buildController';
 import type { BuildController, Tool } from './buildController';
 
 /** Build bar entries in hotbar order, with short display names. */
@@ -17,6 +18,20 @@ const BUILD_BAR: ReadonlyArray<{ tool: Exclude<Tool, null>; key: string; name: s
   { tool: 'howitzer', key: '4', name: 'Howitzer', cost: TOWERS.howitzer.levels[0].cost },
   { tool: 'wire', key: '5', name: 'Barbed wire', cost: BARBED_WIRE.cost },
   { tool: 'rocket', key: '6', name: 'Rocket launcher', cost: TOWERS.rocket.levels[0].cost },
+  { tool: 'wall', key: '8', name: 'Sandbag wall', cost: SANDBAG_WALL.cost },
+];
+
+/** The fortify group of the build bar, in display order. */
+const FORTIFY_TOOLS: ReadonlyArray<Exclude<Tool, null>> = ['wire', 'wall'];
+
+/** The unit group: the squad first, then the towers in hotbar order. */
+const UNIT_TOOLS: ReadonlyArray<Exclude<Tool, null>> = [
+  'squad',
+  'mg',
+  'mortar',
+  'atGun',
+  'howitzer',
+  'rocket',
 ];
 
 const PHASE_TEXT: Record<GamePhase, string> = {
@@ -28,8 +43,8 @@ const PHASE_TEXT: Record<GamePhase, string> = {
 
 const HELP_TEXT =
   'WASD: move  Q/E: rotate  Right mouse: orbit  Shift+drag / middle mouse: pan  ' +
-  'Wheel: zoom  Space: next wave  1-7: build  U: upgrade  X: sell  R: repair  ' +
-  'V: fire V2 rocket  Esc: cancel';
+  'Wheel: zoom  Space: next wave  1-8: build  U: upgrade  X: sell  ' +
+  'R: rotate wall / repair  V: fire V2 rocket  Esc: cancel';
 
 /** How long a transient message stays on screen, in milliseconds. */
 const MESSAGE_MS = 2500;
@@ -58,6 +73,11 @@ export class Hud {
 
   private readonly buildButtons = new Map<Exclude<Tool, null>, HTMLButtonElement>();
   private readonly nextWaveButton: HTMLButtonElement;
+
+  // "Repair all walls" button and the cost text hidden inside it.
+  private readonly repairWallsButton: HTMLButtonElement;
+  private readonly repairWallsCost: HTMLElement;
+  private lastRepairWallsCost = -1;
 
   // V2 super weapon box, above the build bar.
   private readonly strikeState: HTMLElement;
@@ -107,17 +127,36 @@ export class Hud {
     // Transient message.
     this.messageEl = this.make('div', 'hud-message hidden', root);
 
-    // Build bar.
+    // Build bar: fortify tools first, then units, each under a small label.
     const bar = this.make('div', 'hud-buildbar', root);
-    for (const item of BUILD_BAR) {
-      const button = this.make('button', '', bar, `${item.key} ${item.name} ${item.cost}`);
+    const byTool = new Map(BUILD_BAR.map((item) => [item.tool, item]));
+
+    const makeButton = (tool: Exclude<Tool, null>, parent: HTMLElement): void => {
+      const item = byTool.get(tool);
+      if (!item) return;
+      const button = this.make('button', '', parent, `${item.key} ${item.name} ${item.cost}`);
       button.title = `${item.name} (${item.key})`;
       button.addEventListener('click', () => {
         if (this.controller.tool === item.tool) this.controller.cancel();
         else this.controller.selectTool(item.tool);
       });
       this.buildButtons.set(item.tool, button);
-    }
+    };
+
+    this.make('span', 'hud-group-label', bar, '1. Fortify');
+    for (const tool of FORTIFY_TOOLS) makeButton(tool, bar);
+
+    this.repairWallsButton = this.make('button', '', bar, 'Repair walls');
+    this.repairWallsButton.title = 'Repair every damaged or destroyed wall';
+    this.repairWallsCost = this.make('span', 'hud-hidden-cost', this.repairWallsButton);
+    this.repairWallsButton.addEventListener('click', () => {
+      const msg = this.controller.repairAllWalls();
+      if (msg) this.showMessage(msg);
+    });
+
+    this.make('span', 'hud-group-label', bar, '2. Units');
+    for (const tool of UNIT_TOOLS) makeButton(tool, bar);
+
     this.nextWaveButton = this.make('button', 'hud-nextwave', bar, 'Next wave');
     this.nextWaveButton.addEventListener('click', () => {
       const msg = this.controller.handleKey('Space');
@@ -244,6 +283,18 @@ export class Hud {
       }
     }
 
+    // Repair-walls button: greyed out when nothing needs repair or the
+    // wallet is short; its cost text only updates when it changes.
+    const wallsCost = damagedWallsCost(game);
+    if (wallsCost !== this.lastRepairWallsCost) {
+      this.lastRepairWallsCost = wallsCost;
+      this.repairWallsCost.textContent = wallsCost > 0 ? ` ${wallsCost}` : '';
+    }
+    const wallsGrey = wallsCost === 0 || !game.wallet.canAfford(wallsCost);
+    if (this.repairWallsButton.classList.contains('disabled') !== wallsGrey) {
+      this.repairWallsButton.classList.toggle('disabled', wallsGrey);
+    }
+
     // Next wave button only works in the building phase.
     const nextEnabled = game.phase === 'building';
     if (nextEnabled !== this.lastNextEnabled) {
@@ -263,22 +314,27 @@ export class Hud {
       this.fireRocketButton.classList.toggle('active', aiming);
     }
 
-    // Selected tower panel.
+    // Selected tower or wall panel.
     const tower = this.controller.selectedTower();
+    const wall = this.controller.selectedWall();
     const key = tower
-      ? `${tower.id}:${tower.level}:${tower.kills}:${Math.ceil(tower.hp)}:${tower.destroyed}:${
+      ? `t${tower.id}:${tower.level}:${tower.kills}:${Math.ceil(tower.hp)}:${tower.destroyed}:${
           this.controller.isSellPending() ? 1 : 0
         }:${tower.bazookaShots}`
-      : '';
+      : wall
+        ? `w${wall.id}:${Math.ceil(wall.hp)}:${wall.destroyed}:${
+            this.controller.isSellPending() ? 1 : 0
+          }`
+        : '';
     if (key !== this.lastPanelKey) {
       this.lastPanelKey = key;
-      this.updatePanel(tower);
+      this.updatePanel(tower, wall);
     }
 
     // The repair button greys out with the wallet, which changes independently
     // of the panel key, so check it every frame like the build buttons.
-    if (tower) {
-      const cost = repairCost(tower);
+    if (tower || wall) {
+      const cost = tower ? repairCost(tower) : wallRepairCost(wall!);
       const grey = cost > 0 && !game.wallet.canAfford(cost);
       if (this.repairButton.classList.contains('disabled') !== grey) {
         this.repairButton.classList.toggle('disabled', grey);
@@ -286,32 +342,38 @@ export class Hud {
     }
   }
 
-  private updatePanel(tower: Tower | undefined): void {
-    if (!tower) {
+  private updatePanel(tower: Tower | undefined, wall: Wall | undefined): void {
+    if (!tower && !wall) {
       this.panel.classList.add('hidden');
       return;
     }
     this.panel.classList.remove('hidden');
-    this.panelName.textContent = TOWERS[tower.kind].name;
-    this.panelLevel.textContent = `Level ${tower.level + 1}`;
-    this.panelKills.textContent = `Kills: ${tower.kills}`;
+
+    if (wall) {
+      this.updateWallPanel(wall);
+      return;
+    }
+
+    this.panelName.textContent = TOWERS[tower!.kind].name;
+    this.panelLevel.textContent = `Level ${tower!.level + 1}`;
+    this.panelKills.textContent = `Kills: ${tower!.kills}`;
 
     // Only the infantry squad carries a bazooka.
-    if (TOWERS[tower.kind].levels[tower.level].bazooka) {
+    if (TOWERS[tower!.kind].levels[tower!.level].bazooka) {
       this.panelBazooka.style.display = '';
-      this.panelBazooka.textContent = `Bazooka: ${tower.bazookaShots} left`;
+      this.panelBazooka.textContent = `Bazooka: ${tower!.bazookaShots} left`;
     } else {
       this.panelBazooka.style.display = 'none';
     }
 
-    const hpText = `HP ${Math.ceil(tower.hp)} / ${tower.maxHp}`;
+    const hpText = `HP ${Math.ceil(tower!.hp)} / ${tower!.maxHp}`;
     if (this.panelHpText.nodeValue !== hpText) this.panelHpText.nodeValue = hpText;
     const destroyedShown = this.panelDestroyed.style.display !== 'none';
-    if (destroyedShown !== tower.destroyed) {
-      this.panelDestroyed.style.display = tower.destroyed ? '' : 'none';
+    if (destroyedShown !== tower!.destroyed) {
+      this.panelDestroyed.style.display = tower!.destroyed ? '' : 'none';
     }
 
-    const cost = this.game.buildings.upgradeCost(tower);
+    const cost = this.game.buildings.upgradeCost(tower!);
     if (cost === null) {
       this.upgradeButton.classList.add('hidden');
     } else {
@@ -319,9 +381,9 @@ export class Hud {
       this.upgradeButton.textContent = `Upgrade (U) - ${cost}`;
     }
     // A destroyed tower must be repaired before it can be upgraded.
-    this.upgradeButton.disabled = tower.destroyed;
+    this.upgradeButton.disabled = tower!.destroyed;
 
-    const repair = repairCost(tower);
+    const repair = repairCost(tower!);
     if (repair === 0) {
       this.repairButton.style.display = 'none';
     } else {
@@ -330,7 +392,39 @@ export class Hud {
     }
 
     // While a sell is armed the button asks for the confirmation instead.
-    const sellValue = this.game.buildings.sellValue(tower);
+    const sellValue = this.game.buildings.sellValue(tower!);
+    if (this.controller.isSellPending()) {
+      this.sellButton.textContent = `Confirm sell ${sellValue}`;
+      this.sellButton.classList.add('hud-confirm');
+    } else {
+      this.sellButton.textContent = `Sell (X) +${sellValue}`;
+      this.sellButton.classList.remove('hud-confirm');
+    }
+  }
+
+  /** The panel for a selected wall: name, HP, Repair and Sell, no Upgrade. */
+  private updateWallPanel(wall: Wall): void {
+    this.panelName.textContent = 'Sandbag wall';
+    this.panelLevel.textContent = '';
+    this.panelKills.textContent = '';
+    this.panelBazooka.style.display = 'none';
+
+    const hpText = wall.destroyed ? 'Destroyed' : `HP ${Math.ceil(wall.hp)} / ${wall.maxHp}`;
+    if (this.panelHpText.nodeValue !== hpText) this.panelHpText.nodeValue = hpText;
+    // The destroyed state is already in the HP text for walls.
+    this.panelDestroyed.style.display = 'none';
+
+    this.upgradeButton.classList.add('hidden');
+
+    const repair = wallRepairCost(wall);
+    if (repair === 0) {
+      this.repairButton.style.display = 'none';
+    } else {
+      this.repairButton.style.display = '';
+      this.repairButton.textContent = `Repair ${repair} (R)`;
+    }
+
+    const sellValue = this.game.buildings.wallSellValue(wall);
     if (this.controller.isSellPending()) {
       this.sellButton.textContent = `Confirm sell ${sellValue}`;
       this.sellButton.classList.add('hud-confirm');

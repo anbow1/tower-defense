@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BuildController } from '../src/ui/buildController';
-import { repairCost } from '../src/logic/buildings';
+import { BuildController, damagedWallsCost } from '../src/ui/buildController';
+import { repairCost, wallRepairCost } from '../src/logic/buildings';
 import { Game, START_POINTS } from '../src/logic/game';
-import { BARBED_WIRE, TOWERS } from '../src/logic/data';
+import { BARBED_WIRE, SANDBAG_WALL, TOWERS } from '../src/logic/data';
 
 describe('BuildController', () => {
   let game: Game;
@@ -329,5 +329,214 @@ describe('BuildController', () => {
   it('unknown keys do nothing', () => {
     expect(controller.handleKey('KeyZ')).toBe('');
     expect(controller.tool).toBeNull();
+  });
+
+  // Sandbag walls. The test tiles sit around (2,8), far from the road whose
+  // waypoints run (0,3)-(6,3)-(6,11)-(13,11)-(13,4)-(19,4)-(19,13)-(23,13).
+
+  it('Digit8 selects the wall tool', () => {
+    expect(controller.handleKey('Digit8')).toBe('');
+    expect(controller.tool).toBe('wall');
+    expect(controller.wallSide).toBe('N');
+  });
+
+  it('R rotates the wall side N -> E -> S -> W -> N', () => {
+    controller.handleKey('Digit8');
+    expect(controller.handleKey('KeyR')).toBe('Wall on east edge');
+    expect(controller.handleKey('KeyR')).toBe('Wall on south edge');
+    expect(controller.handleKey('KeyR')).toBe('Wall on west edge');
+    expect(controller.handleKey('KeyR')).toBe('Wall on north edge');
+  });
+
+  it('R still repairs the selection when the wall tool is not active', () => {
+    const tower = game.buildTower('mg', 1, 1)!;
+    controller.click(1, 1);
+    game.buildings.damageTower(tower, 50);
+    expect(controller.handleKey('KeyR')).toMatch(/^Repaired for /);
+    expect(tower.hp).toBe(tower.maxHp);
+  });
+
+  it('previews a wall: side, validity, cost and no range', () => {
+    controller.handleKey('Digit8');
+    const p = controller.preview(2, 8);
+    expect(p).toEqual({
+      x: 2,
+      y: 8,
+      side: 'N',
+      valid: true,
+      cost: SANDBAG_WALL.cost,
+      range: 0,
+    });
+
+    // After rotating, the preview follows the new side.
+    controller.handleKey('KeyR');
+    expect(controller.preview(2, 8)!.side).toBe('E');
+
+    // An edge already carrying a wall is not valid.
+    game.buildWall(2, 8, 'N');
+    controller.wallSide = 'N'; // point the tool back at the built edge
+    expect(controller.preview(2, 8)!.valid).toBe(false);
+  });
+
+  it('places a sandbag wall, spends the cost and keeps the tool', () => {
+    controller.handleKey('Digit8');
+    const msg = controller.click(2, 8);
+
+    expect(game.buildings.wallAt(2, 8, 'N')).toBeDefined();
+    expect(game.wallet.points).toBe(START_POINTS - SANDBAG_WALL.cost);
+    expect(controller.tool).toBe('wall');
+    expect(msg).toBe('Sandbag wall placed');
+  });
+
+  it('refuses a second wall on the same edge from the other side', () => {
+    controller.handleKey('Digit8');
+    expect(controller.click(2, 8)).toBe('Sandbag wall placed'); // N of (2,8)
+
+    // S of (2,7) is the same physical edge as N of (2,8).
+    controller.wallSide = 'S';
+    expect(controller.click(2, 7)).toBe('Wall already there');
+    expect(game.buildings.walls.length).toBe(1);
+  });
+
+  it('refuses a wall on the road and without enough points', () => {
+    controller.handleKey('Digit8');
+    // (3,3) is a road tile; every edge of it is too close to the route.
+    expect(controller.click(3, 3)).toBe('Cannot build here');
+
+    game.wallet.spend(game.wallet.points);
+    expect(controller.click(2, 8)).toBe('Not enough points');
+    expect(game.buildings.walls.length).toBe(0);
+  });
+
+  it('selects a wall by clicking its tile and prefers the most damaged', () => {
+    const a = game.buildWall(2, 8, 'N')!; // on the N edge of tile (2,8)
+    const b = game.buildWall(2, 9, 'N')!; // on the S edge of tile (2,8)
+    game.buildings.damageWall(b, 200); // b is the more damaged one
+
+    controller.click(2, 8);
+    expect(controller.selectedWall()?.id).toBe(b.id);
+    expect(controller.selectedTowerId).toBeNull();
+
+    // Repair b so a is the weaker one; the click must now pick a.
+    expect(controller.repairSelected()).toMatch(/^Repaired for /);
+    controller.click(3, 9); // deselect via an empty tile
+    expect(controller.selectedWall()).toBeUndefined();
+    controller.click(2, 8);
+    expect(controller.selectedWall()?.id).toBe(a.id);
+  });
+
+  it('a tower on the tile wins over a wall and clears the wall selection', () => {
+    const wall = game.buildWall(2, 8, 'N')!;
+    controller.click(2, 8);
+    expect(controller.selectedWall()?.id).toBe(wall.id);
+
+    const tower = game.buildTower('mg', 2, 8)!;
+    controller.click(2, 8);
+    expect(controller.selectedTower()?.id).toBe(tower.id);
+    expect(controller.selectedWallId).toBeNull();
+  });
+
+  it('repairs the selected wall and restores its hp', () => {
+    const wall = game.buildWall(2, 8, 'N')!;
+    controller.click(2, 8);
+    game.buildings.damageWall(wall, 150);
+    const cost = wallRepairCost(wall);
+    expect(cost).toBeGreaterThan(0);
+    const before = game.wallet.points;
+
+    expect(controller.repairSelected()).toBe(`Repaired for ${cost}`);
+    expect(wall.hp).toBe(wall.maxHp);
+    expect(wall.destroyed).toBe(false);
+    expect(game.wallet.points).toBe(before - cost);
+  });
+
+  it('sells the selected wall after confirmation and clears the selection', () => {
+    const wall = game.buildWall(2, 8, 'N')!;
+    controller.click(2, 8);
+    const value = game.buildings.wallSellValue(wall);
+    const before = game.wallet.points;
+
+    expect(controller.sellSelected()).toBe(`Press X again to sell for ${value}`);
+    expect(controller.isSellPending()).toBe(true);
+    expect(controller.sellSelected()).toBe(`Sold for ${value}`);
+    expect(game.buildings.walls.length).toBe(0);
+    expect(game.wallet.points).toBe(before + value);
+    expect(controller.selectedWallId).toBeNull();
+    expect(controller.selectedWall()).toBeUndefined();
+  });
+
+  it('KeyR repairs the selected wall while no wall tool is active', () => {
+    const wall = game.buildWall(2, 8, 'N')!;
+    controller.click(2, 8);
+    game.buildings.damageWall(wall, 100);
+    expect(controller.handleKey('KeyR')).toMatch(/^Repaired for /);
+    expect(wall.hp).toBe(wall.maxHp);
+  });
+
+  it('repairAllWalls repairs damaged walls cheapest first', () => {
+    const a = game.buildWall(2, 8, 'N')!;
+    const b = game.buildWall(3, 8, 'N')!;
+    game.buildings.damageWall(a, 300); // destroyed: costs the most
+    game.buildings.damageWall(b, 100); // lightly damaged: costs less
+    const costA = wallRepairCost(a);
+    const costB = wallRepairCost(b);
+    expect(costA).toBeGreaterThan(costB);
+    expect(damagedWallsCost(game)).toBe(costA + costB);
+    const before = game.wallet.points;
+
+    expect(controller.repairAllWalls()).toBe(`Repaired 2 walls for ${costA + costB}`);
+    expect(a.hp).toBe(a.maxHp);
+    expect(b.hp).toBe(b.maxHp);
+    expect(game.wallet.points).toBe(before - costA - costB);
+  });
+
+  it('repairAllWalls stops when the wallet runs short', () => {
+    const a = game.buildWall(2, 8, 'N')!;
+    const b = game.buildWall(3, 8, 'N')!;
+    game.buildings.damageWall(a, 300);
+    game.buildings.damageWall(b, 300);
+    const cost = wallRepairCost(a);
+    game.wallet.spend(game.wallet.points - (cost + 1)); // can only pay for one
+
+    expect(controller.repairAllWalls()).toBe(`Repaired 1 walls for ${cost}`);
+    const repaired = [a, b].filter((w) => w.hp === w.maxHp);
+    expect(repaired.length).toBe(1);
+  });
+
+  it('repairAllWalls says Nothing to repair when every wall is whole', () => {
+    game.buildWall(2, 8, 'N');
+    expect(damagedWallsCost(game)).toBe(0);
+    expect(controller.repairAllWalls()).toBe('Nothing to repair');
+  });
+
+  it('repairAllWalls says Not enough points when none can be paid', () => {
+    const wall = game.buildWall(2, 8, 'N')!;
+    game.buildings.damageWall(wall, 100);
+    game.wallet.spend(game.wallet.points); // drain the wallet
+    expect(controller.repairAllWalls()).toBe('Not enough points');
+    expect(wall.hp).toBe(200);
+  });
+
+  it('selectTool and cancel clear the wall selection', () => {
+    const wall = game.buildWall(2, 8, 'N')!;
+    controller.click(2, 8);
+    expect(controller.selectedWall()?.id).toBe(wall.id);
+    controller.selectTool('wall');
+    expect(controller.selectedWallId).toBeNull();
+
+    // Drop the tool so a click selects again instead of building.
+    controller.cancel();
+    controller.click(2, 8);
+    expect(controller.selectedWall()).toBeDefined();
+    controller.cancel();
+    expect(controller.selectedWallId).toBeNull();
+  });
+
+  it('forgets a selected wall that was sold elsewhere', () => {
+    const wall = game.buildWall(2, 8, 'N')!;
+    controller.click(2, 8);
+    game.buildings.sellWall(wall, game.wallet);
+    expect(controller.selectedWall()).toBeUndefined();
+    expect(controller.selectedWallId).toBeNull();
   });
 });

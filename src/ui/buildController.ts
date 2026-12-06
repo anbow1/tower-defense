@@ -1,12 +1,15 @@
-import { repairCost } from '../logic/buildings';
-import type { Tower } from '../logic/buildings';
-import { BARBED_WIRE, TOWERS } from '../logic/data';
+import { repairCost, wallRepairCost } from '../logic/buildings';
+import type { Tower, Wall, WallSide } from '../logic/buildings';
+import { BARBED_WIRE, SANDBAG_WALL, TOWERS } from '../logic/data';
 import type { Game } from '../logic/game';
 import { ROCKET_COST } from '../logic/strike';
 import type { TowerKind } from '../logic/types';
 
-/** What the mouse is currently building: a tower kind, wire, or nothing. */
-export type Tool = TowerKind | 'wire' | null;
+/** What the mouse is currently building: a tower kind, wire, wall, or nothing. */
+export type Tool = TowerKind | 'wire' | 'wall' | null;
+
+/** The four edges a wall can be placed on, in rotation order. */
+const WALL_SIDES: readonly WallSide[] = ['N', 'E', 'S', 'W'];
 
 /** What the renderer should draw on the hovered tile. */
 export interface Preview {
@@ -14,15 +17,28 @@ export interface Preview {
   y: number;
   valid: boolean;
   cost: number;
-  /** Range in tiles; 0 for wire and for "no tool". */
+  /** Range in tiles; 0 for wire, walls and "no tool". */
   range: number;
+  /** Set for the wall tool: the edge the ghost wall would stand on. */
+  side?: WallSide;
 }
 
 /** Tower tools in hotbar order (Digit1..Digit4, then Digit6 for the rocket). */
 const TOWER_TOOLS: readonly TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer', 'rocket'];
 
+/**
+ * Points still needed to bring every wall back to full health, for the HUD's
+ * "Repair walls" button.
+ */
+export function damagedWallsCost(game: Game): number {
+  let total = 0;
+  for (const wall of game.buildings.walls) total += wallRepairCost(wall);
+  return total;
+}
+
 // Hotkeys: Digit1..Digit4 pick TOWER_TOOLS[0..3], Digit5 the wire,
-// Digit6 the rocket launcher and Digit7 the infantry squad.
+// Digit6 the rocket launcher, Digit7 the infantry squad and Digit8 the
+// sandbag wall.
 
 /** How long an armed sell stays valid, in milliseconds of wall clock. */
 const SELL_CONFIRM_MS = 3000;
@@ -35,6 +51,9 @@ const SELL_CONFIRM_MS = 3000;
 export class BuildController {
   tool: Tool = null;
   selectedTowerId: number | null = null;
+  /** Edge the wall tool places on; R rotates it N -> E -> S -> W. */
+  wallSide: WallSide = 'N';
+  selectedWallId: number | null = null;
 
   /** True while the player is picking the spot for the loaded V2 rocket. */
   strikeAiming = false;
@@ -53,10 +72,11 @@ export class BuildController {
     this.now = now;
   }
 
-  /** Pick a tool for the mouse. Clears any tower selection and the V2 aim. */
+  /** Pick a tool for the mouse. Clears any selection and the V2 aim. */
   selectTool(tool: Tool): void {
     this.tool = tool;
     this.selectedTowerId = null;
+    this.selectedWallId = null;
     this.strikeAiming = false;
     this.clearPendingSell();
   }
@@ -65,6 +85,7 @@ export class BuildController {
   cancel(): void {
     this.tool = null;
     this.selectedTowerId = null;
+    this.selectedWallId = null;
     this.strikeAiming = false;
     this.clearPendingSell();
   }
@@ -79,6 +100,7 @@ export class BuildController {
     this.strikeAiming = true;
     this.tool = null;
     this.selectedTowerId = null;
+    this.selectedWallId = null;
     this.clearPendingSell();
     return 'Pick a target for the V2';
   }
@@ -91,9 +113,9 @@ export class BuildController {
     return `V2 rocket loaded -${ROCKET_COST}`;
   }
 
-  /** True while the selected tower's sell is armed and still within the window. */
+  /** True while the selected tower's or wall's sell is armed and within the window. */
   isSellPending(): boolean {
-    return this.sellArmed(this.selectedTowerId);
+    return this.sellArmed(this.selectedTowerId) || this.sellArmed(this.selectedWallId);
   }
 
   /** Whether a sell for tower `id` was armed recently enough to confirm. */
@@ -124,6 +146,20 @@ export class BuildController {
     return tower;
   }
 
+  /**
+   * The wall the player selected, or undefined when nothing is selected or the
+   * wall was sold (which also clears the stored id).
+   */
+  selectedWall(): Wall | undefined {
+    if (this.selectedWallId === null) return undefined;
+    const wall = this.game.buildings.walls.find((w) => w.id === this.selectedWallId);
+    if (!wall) {
+      this.selectedWallId = null;
+      return undefined;
+    }
+    return wall;
+  }
+
   /** Preview for building at tile (x, y); null when no tool is selected. */
   preview(x: number, y: number): Preview | null {
     if (this.tool === null) return null;
@@ -133,6 +169,18 @@ export class BuildController {
         y,
         valid: this.game.buildings.canPlaceWire(x, y) && this.game.wallet.canAfford(BARBED_WIRE.cost),
         cost: BARBED_WIRE.cost,
+        range: 0,
+      };
+    }
+    if (this.tool === 'wall') {
+      return {
+        x,
+        y,
+        side: this.wallSide,
+        valid:
+          this.game.buildings.canPlaceWall(x, y, this.wallSide) &&
+          this.game.wallet.canAfford(SANDBAG_WALL.cost),
+        cost: SANDBAG_WALL.cost,
         range: 0,
       };
     }
@@ -166,6 +214,14 @@ export class BuildController {
       if (wire) this.clearPendingSell();
       return wire ? 'Barbed wire placed' : 'Cannot build here';
     }
+    if (this.tool === 'wall') {
+      if (this.game.buildings.wallAt(x, y, this.wallSide)) return 'Wall already there';
+      if (!this.game.buildings.canPlaceWall(x, y, this.wallSide)) return 'Cannot build here';
+      if (!this.game.wallet.canAfford(SANDBAG_WALL.cost)) return 'Not enough points';
+      const wall = this.game.buildWall(x, y, this.wallSide);
+      if (wall) this.clearPendingSell();
+      return wall ? 'Sandbag wall placed' : 'Cannot build here';
+    }
     if (this.tool !== null) {
       if (!this.game.buildings.canPlaceTower(x, y)) return 'Cannot build here';
       const cost = TOWERS[this.tool].levels[0].cost;
@@ -174,12 +230,38 @@ export class BuildController {
       if (tower) this.clearPendingSell();
       return tower ? `Built ${TOWERS[this.tool].name}` : 'Cannot build here';
     }
+    // No tool: a tower on the tile wins, else a wall on one of its four edges.
     const tower = this.game.buildings.towerAt(x, y);
-    const id = tower ? tower.id : null;
-    // Selecting a different tower (or nothing) drops any armed sell.
-    if (id !== this.selectedTowerId) this.clearPendingSell();
-    this.selectedTowerId = id;
+    const towerId = tower ? tower.id : null;
+    const wall = tower ? undefined : this.wallOnEdges(x, y);
+    const wallId = wall ? wall.id : null;
+    // Selecting something different (or nothing) drops any armed sell.
+    if (towerId !== this.selectedTowerId || wallId !== this.selectedWallId) {
+      this.clearPendingSell();
+    }
+    this.selectedTowerId = towerId;
+    this.selectedWallId = wallId;
     return '';
+  }
+
+  /**
+   * The wall on any of the four edges of tile (x, y), preferring the most
+   * damaged one (lowest hp/maxHp). Undefined when no edge has a wall.
+   */
+  private wallOnEdges(x: number, y: number): Wall | undefined {
+    const sides: WallSide[] = ['N', 'E', 'S', 'W'];
+    let best: Wall | undefined;
+    let bestRatio = Infinity;
+    for (const side of sides) {
+      const wall = this.game.buildings.wallAt(x, y, side);
+      if (!wall) continue;
+      const ratio = wall.hp / wall.maxHp;
+      if (ratio < bestRatio) {
+        bestRatio = ratio;
+        best = wall;
+      }
+    }
+    return best;
   }
 
   /** Upgrade the selected tower. '' when nothing is selected. */
@@ -195,35 +277,79 @@ export class BuildController {
     return `Upgraded to level ${tower.level + 1}`;
   }
 
-  /** Repair the selected tower. '' when nothing is selected. */
+  /** Repair the selected tower or wall. '' when nothing is selected. */
   repairSelected(): string {
     const tower = this.selectedTower();
-    if (!tower) return '';
-    const cost = repairCost(tower);
+    if (tower) {
+      const cost = repairCost(tower);
+      if (cost === 0) return 'Nothing to repair';
+      if (!this.game.repairTower(tower)) return 'Not enough points';
+      this.clearPendingSell();
+      return `Repaired for ${cost}`;
+    }
+    const wall = this.selectedWall();
+    if (!wall) return '';
+    const cost = wallRepairCost(wall);
     if (cost === 0) return 'Nothing to repair';
-    if (!this.game.repairTower(tower)) return 'Not enough points';
+    if (!this.game.repairWall(wall)) return 'Not enough points';
     this.clearPendingSell();
     return `Repaired for ${cost}`;
   }
 
   /**
-   * Sell the selected tower. The first call only arms the sell and asks the
-   * player to confirm; a second call on the same tower within
+   * Sell the selected tower or wall. The first call only arms the sell and
+   * asks the player to confirm; a second call on the same one within
    * `SELL_CONFIRM_MS` sells it and clears the selection. '' when none selected.
    */
   sellSelected(): string {
     const tower = this.selectedTower();
-    if (!tower) return '';
-    if (!this.sellArmed(tower.id)) {
-      this.pendingSellId = tower.id;
-      this.pendingSellTime = this.now();
-      return `Press X again to sell for ${this.game.buildings.sellValue(tower)}`;
+    if (tower) {
+      if (!this.sellArmed(tower.id)) {
+        this.pendingSellId = tower.id;
+        this.pendingSellTime = this.now();
+        return `Press X again to sell for ${this.game.buildings.sellValue(tower)}`;
+      }
+      const value = this.game.sellTower(tower);
+      this.clearPendingSell();
+      if (value <= 0) return '';
+      this.selectedTowerId = null;
+      return `Sold for ${value}`;
     }
-    const value = this.game.sellTower(tower);
+    const wall = this.selectedWall();
+    if (!wall) return '';
+    if (!this.sellArmed(wall.id)) {
+      this.pendingSellId = wall.id;
+      this.pendingSellTime = this.now();
+      return `Press X again to sell for ${this.game.buildings.wallSellValue(wall)}`;
+    }
+    const value = this.game.sellWall(wall);
     this.clearPendingSell();
     if (value <= 0) return '';
-    this.selectedTowerId = null;
+    this.selectedWallId = null;
     return `Sold for ${value}`;
+  }
+
+  /**
+   * Repair every damaged or destroyed wall, cheapest first, while the wallet
+   * can pay. Returns a short HUD message.
+   */
+  repairAllWalls(): string {
+    const damaged = this.game.buildings.walls
+      .map((wall) => ({ wall, cost: wallRepairCost(wall) }))
+      .filter((entry) => entry.cost > 0)
+      .sort((a, b) => a.cost - b.cost);
+    if (damaged.length === 0) return 'Nothing to repair';
+    let count = 0;
+    let spent = 0;
+    for (const entry of damaged) {
+      if (!this.game.wallet.canAfford(entry.cost)) continue;
+      if (!this.game.repairWall(entry.wall)) continue;
+      count += 1;
+      spent += entry.cost;
+    }
+    if (count === 0) return 'Not enough points';
+    this.clearPendingSell();
+    return `Repaired ${count} walls for ${spent}`;
   }
 
   /**
@@ -253,6 +379,9 @@ export class BuildController {
       case 'Digit7':
         this.selectTool('squad');
         return '';
+      case 'Digit8':
+        this.selectTool('wall');
+        return '';
       case 'KeyV':
         return this.beginStrikeAim();
       case 'Escape':
@@ -261,6 +390,7 @@ export class BuildController {
       case 'KeyU':
         return this.upgradeSelected();
       case 'KeyR':
+        if (this.tool === 'wall') return this.rotateWallSide();
         return this.repairSelected();
       case 'KeyX':
       case 'Delete':
@@ -271,5 +401,18 @@ export class BuildController {
       default:
         return '';
     }
+  }
+
+  /** Rotate the wall tool's edge N -> E -> S -> W -> N. Returns the new side. */
+  private rotateWallSide(): string {
+    const index = WALL_SIDES.indexOf(this.wallSide);
+    this.wallSide = WALL_SIDES[(index + 1) % WALL_SIDES.length];
+    const names: Record<WallSide, string> = {
+      N: 'north',
+      E: 'east',
+      S: 'south',
+      W: 'west',
+    };
+    return `Wall on ${names[this.wallSide]} edge`;
   }
 }

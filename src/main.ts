@@ -206,6 +206,7 @@ async function start(): Promise<void> {
     preview.showStrike(controller.strikeAiming ? hoverTile : null, game.map);
     preview.show(hoverTile ? controller.preview(hoverTile.x, hoverTile.y) : null, game.map);
     preview.showSelection(controller.selectedTower(), game.map);
+    preview.showWallSelection(controller.selectedWall(), game.map);
     windUniforms.uTime.value = now / 1000;
     waterUniforms.uTime.value = now / 1000;
     renderer.render(scene, camera);

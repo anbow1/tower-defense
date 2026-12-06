@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import type { GameMap } from '../logic/map';
-import type { Tower } from '../logic/buildings';
+import { canonicalEdge } from '../logic/buildings';
+import type { Tower, Wall } from '../logic/buildings';
 import { TOWERS } from '../logic/data';
 import { ROCKET_RADIUS } from '../logic/strike';
 import type { Preview } from '../ui/buildController';
 import { TILE, tileToWorld } from './coords';
+import { wallTransform } from './world';
 
 const VALID_COLOR = 0x44ff44;
 const INVALID_COLOR = 0xff4444;
@@ -23,6 +25,10 @@ export class BuildPreview {
   /** Filled disc and outline of the V2 blast, scaled to the blast radius. */
   private readonly strikeDisc: THREE.Mesh;
   private readonly strikeRing: THREE.Mesh;
+
+  /** Ghost wall bar and the white bar on a selected wall. */
+  private readonly ghostWall: THREE.Mesh;
+  private readonly selectionWall: THREE.Mesh;
 
   private readonly squareMat: THREE.MeshBasicMaterial;
   private readonly previewRingMat: THREE.MeshBasicMaterial;
@@ -113,6 +119,38 @@ export class BuildPreview {
     this.strikeRing.renderOrder = 10;
     this.strikeRing.visible = false;
     scene.add(this.strikeRing);
+
+    // Ghost wall bar for the wall tool: a low box lying along the edge, in the
+    // same translucent green/red as the tile square.
+    const wallGeo = new THREE.BoxGeometry(TILE * 0.95, 0.6, 0.35);
+    this.ghostWall = new THREE.Mesh(
+      wallGeo,
+      new THREE.MeshBasicMaterial({
+        color: VALID_COLOR,
+        transparent: true,
+        opacity: 0.5,
+        depthWrite: false,
+        depthTest: false,
+      }),
+    );
+    this.ghostWall.renderOrder = 10;
+    this.ghostWall.visible = false;
+    scene.add(this.ghostWall);
+
+    // White bar marking the selected wall.
+    this.selectionWall = new THREE.Mesh(
+      wallGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.5,
+        depthWrite: false,
+        depthTest: false,
+      }),
+    );
+    this.selectionWall.renderOrder = 10;
+    this.selectionWall.visible = false;
+    scene.add(this.selectionWall);
   }
 
   /** Show (or hide) the hover preview for the current tool. */
@@ -120,6 +158,7 @@ export class BuildPreview {
     if (!preview) {
       this.square.visible = false;
       this.previewRing.visible = false;
+      this.ghostWall.visible = false;
       return;
     }
     const center = tileToWorld(preview.x, preview.y, map);
@@ -137,6 +176,32 @@ export class BuildPreview {
     } else {
       this.previewRing.visible = false;
     }
+
+    // The wall tool also gets a ghost bar on the edge it would build on.
+    if (preview.side) {
+      const edge = canonicalEdge(preview.x, preview.y, preview.side);
+      const t = wallTransform(edge);
+      const pos = tileToWorld(t.tileX, t.tileY, map);
+      (this.ghostWall.material as THREE.MeshBasicMaterial).color.setHex(color);
+      this.ghostWall.position.set(pos.x, pos.y + 0.3, pos.z);
+      this.ghostWall.rotation.y = t.rotationY;
+      this.ghostWall.visible = true;
+    } else {
+      this.ghostWall.visible = false;
+    }
+  }
+
+  /** Show (or hide) the white bar on the selected wall. */
+  showWallSelection(wall: Wall | undefined, map: GameMap): void {
+    if (!wall) {
+      this.selectionWall.visible = false;
+      return;
+    }
+    const t = wallTransform(wall);
+    const pos = tileToWorld(t.tileX, t.tileY, map);
+    this.selectionWall.position.set(pos.x, pos.y + 0.3, pos.z);
+    this.selectionWall.rotation.y = t.rotationY;
+    this.selectionWall.visible = true;
   }
 
   /**
