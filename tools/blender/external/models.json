@@ -13,7 +13,14 @@
     "length": 0.95,
     "yaw": 90,
     "maxTris": 12000,
-    "credit": "[Panzer II Light Tank - Toshueyi](https://sketchfab.com/3d-models/panzer-ii-light-tank-toshueyi-e237b8939e4343aba3b9c55afed86321) by Joanthan To, CC BY 4.0"
+    "credit": "[Panzer II Light Tank - Toshueyi](https://sketchfab.com/3d-models/panzer-ii-light-tank-toshueyi-e237b8939e4343aba3b9c55afed86321) by Joanthan To, CC BY 4.0",
+    "turret": [
+      "=object_21",
+      "=object_3"
+    ],
+    "barrel": [
+      "=object_3"
+    ]
   },
   "mediumTank": {
     "file": "downloads/mediumTank.glb",
@@ -26,7 +33,15 @@
       -21,
       0
     ],
-    "brighten": 1.7
+    "brighten": 1.7,
+    "turret": [
+      "=object_19",
+      "=object_13",
+      "=object_16"
+    ],
+    "barrel": [
+      "=object_16"
+    ]
   },
   "tiger": {
     "file": "downloads/tiger.glb",
@@ -34,7 +49,20 @@
     "yaw": 180,
     "maxTris": 12000,
     "credit": "[low-poly PzKpfw VI Tiger I](https://sketchfab.com/3d-models/low-poly-pzkpfw-vi-tiger-i-0fa4787da49a4799ba1e39508b45c2a5) by D.U., CC BY 4.0",
-    "brighten": 1.7
+    "brighten": 1.7,
+    "turret": [
+      "=object_4",
+      "=object_15",
+      "=object_17",
+      "=object_11",
+      "=object_7",
+      "=object_9",
+      "=object_13",
+      "=object_5"
+    ],
+    "barrel": [
+      "=object_17"
+    ]
   },
   "kingTiger": {
     "file": "downloads/kingTiger.glb",

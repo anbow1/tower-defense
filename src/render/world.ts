@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Game } from '../logic/game';
+import { ENEMIES } from '../logic/data';
 import { enemyLane, enemyPosition } from '../logic/enemy';
 import { pathTiles } from '../logic/map';
 import type { GameMap, Vec2 } from '../logic/map';
@@ -12,7 +13,7 @@ import { createLakeWater } from './lake';
 import { createGrass } from './vegetation/grass';
 import { createTrees } from './vegetation/trees';
 import { diffIds } from './sync';
-import type { EnemyKind } from '../logic/types';
+import type { EnemyKind, TowerKind } from '../logic/types';
 
 // Shared geometries and materials, created once for the whole game.
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -23,6 +24,36 @@ export const ENEMY_SCALE = 3;
 
 /** Base walking speed of infantry in tiles/s; walk animation speed scales against it. */
 const INFANTRY_BASE_SPEED = 1.2;
+
+/** Max enemy turret yaw speed, radians per second (90 degrees/s). */
+const ENEMY_TURRET_TURN_RATE = Math.PI / 2;
+
+/** Max tower turret yaw speed, radians per second (120 degrees/s). */
+const TOWER_TURRET_TURN_RATE = (2 * Math.PI) / 3;
+
+/** Max squad rifleman yaw speed, radians per second (180 degrees/s). */
+const CREW_TURN_RATE = Math.PI;
+
+/** Number of riflemen (crew_0..crew_5) in the squad model. */
+const CREW_COUNT = 6;
+
+/** Latest reaction delay among the squad riflemen, in seconds. */
+const CREW_MAX_DELAY = 0.3;
+
+/**
+ * Turn `current` towards `desired` by at most `maxStep` radians, taking the
+ * shortest way around the circle. Never overshoots: when `desired` is within
+ * `maxStep`, returns `desired` exactly. Angles may be unwrapped radians.
+ */
+export function turnToward(current: number, desired: number, maxStep: number): number {
+  const twoPi = Math.PI * 2;
+  // Wrap the difference to [-PI, PI] so the turn always takes the short way.
+  let delta = (desired - current) % twoPi;
+  if (delta > Math.PI) delta -= twoPi;
+  if (delta < -Math.PI) delta += twoPi;
+  if (Math.abs(delta) <= maxStep) return desired;
+  return current + Math.sign(delta) * maxStep;
+}
 
 /** Seconds a corpse stays in the scene after its death clip has finished. */
 const CORPSE_LINGER = 4;
@@ -98,9 +129,66 @@ function mesh(
 
 interface TowerEntry {
   object: THREE.Object3D;
+  kind: TowerKind;
   level: number;
   /** Last known `tower.destroyed` flag, so the look swap runs only on change. */
   destroyed: boolean;
+  /**
+   * Hull-relative yaw the turret turns towards, stored by `aimTower`; null
+   * until the tower has aimed. Squad towers with crew nodes never use it.
+   */
+  desiredYaw: number | null;
+  /** The squad's riflemen (crew_0..crew_5), in index order; empty otherwise. */
+  crew: CrewState[];
+}
+
+/** One squad rifleman's aim state. */
+interface CrewState {
+  node: THREE.Object3D;
+  /** Seconds until this rifleman reacts to the latest aim order. */
+  wait: number;
+  /** Crew-relative yaw the rifleman turns towards. */
+  desired: number;
+}
+
+/** Per-enemy turret tracking state, keyed by enemy id. */
+interface EnemyAim {
+  kind: EnemyKind;
+  /** Current turret yaw, relative to the hull, radians. */
+  yaw: number;
+  /** Tower the turret tracks, or null when it has none. */
+  targetId: number | null;
+  /** The enemy's 'turret' node; undefined until resolved, null when it has none. */
+  turret: THREE.Object3D | null | undefined;
+}
+
+/**
+ * World yaw of `node`'s parent space: the angle of the parent's local +X
+ * axis in world space. The models face +X and carry no roll or pitch, so
+ * subtracting this from a world angle gives the matching local rotation.y.
+ */
+function crewParentYaw(node: THREE.Object3D): number {
+  const parent = node.parent;
+  if (!parent) return 0;
+  const quaternion = new THREE.Quaternion();
+  parent.getWorldQuaternion(quaternion);
+  const forward = new THREE.Vector3(1, 0, 0).applyQuaternion(quaternion);
+  return Math.atan2(-forward.z, forward.x);
+}
+
+/**
+ * Copy the aim pose (turret and crew y rotations) from `previous` onto the
+ * replacement model, so an upgrade does not snap it back to zero.
+ */
+function carryAimPose(previous: THREE.Object3D, next: THREE.Object3D): void {
+  const fromTurret = previous.getObjectByName('turret');
+  const toTurret = next.getObjectByName('turret');
+  if (fromTurret && toTurret) toTurret.rotation.y = fromTurret.rotation.y;
+  for (let i = 0; i < CREW_COUNT; i++) {
+    const a = previous.getObjectByName(`crew_${i}`);
+    const b = next.getObjectByName(`crew_${i}`);
+    if (a && b) b.rotation.y = a.rotation.y;
+  }
 }
 
 /** Height of the tower health bar above the tower's position. */
@@ -132,6 +220,8 @@ export class World {
   private readonly enemies = new Map<number, THREE.Object3D>();
   /** Animation mixers of the living enemies, keyed by enemy id. */
   private readonly mixers = new Map<number, THREE.AnimationMixer>();
+  /** Turret tracking state of the enemies that fired, keyed by enemy id. */
+  private readonly enemyAim = new Map<number, EnemyAim>();
   /** Enemy ids killed this frame; consumed by the next `sync`. */
   private readonly killed = new Set<number>();
   /** Dead enemies still lying in the scene, with their remaining lifetime. */
@@ -388,11 +478,14 @@ diffuseColor.rgb *= vColor.rgb * detail;
   }
 
   /**
-   * Advance every animation mixer (living enemies and corpses) and the corpse
-   * timers. Call once per frame.
+   * Advance every animation mixer (living enemies and corpses), the corpse
+   * timers and the smooth turret aim (enemies and towers). Call once per
+   * frame.
    */
   update(dt: number): void {
     for (const mixer of this.mixers.values()) mixer.update(dt);
+    this.updateEnemyTurrets(dt);
+    this.updateTowerAim(dt);
     for (let i = this.corpses.length - 1; i >= 0; i--) {
       const corpse = this.corpses[i];
       corpse.mixer.update(dt);
@@ -401,6 +494,72 @@ diffuseColor.rgb *= vColor.rgb * detail;
         this.scene.remove(corpse.object);
         this.corpses.splice(i, 1);
       }
+    }
+  }
+
+  /**
+   * Remember that enemy `id` (of `kind`) shot at tower `towerId`: its turret
+   * starts tracking that tower. Driven by the `GameEvents.enemyShots` list.
+   */
+  enemyFired(enemyId: number, towerId: number, kind: EnemyKind): void {
+    const aim = this.enemyAim.get(enemyId);
+    if (aim) {
+      aim.targetId = towerId;
+      return;
+    }
+    this.enemyAim.set(enemyId, { kind, yaw: 0, targetId: towerId, turret: undefined });
+  }
+
+  /**
+   * World position of enemy `id`'s barrel muzzle, or null when the enemy or
+   * its model has no 'barrel' node. Callers fall back to their own anchor.
+   */
+  enemyMuzzle(id: number): THREE.Vector3 | null {
+    const obj = this.enemies.get(id);
+    const barrel = obj?.getObjectByName('barrel');
+    if (!barrel) return null;
+    return barrel.getWorldPosition(new THREE.Vector3());
+  }
+
+  /**
+   * Turn every enemy turret towards the tower it last shot at. The turret node
+   * hangs directly under the model's hull root (identity rotation), and after
+   * the glTF import the model's up axis is +Y in three.js, so the turret yaws
+   * about its local Y: `rotation.y` is the yaw relative to the hull. The
+   * turret holds that yaw at most 90 degrees/s, shortest way around, and
+   * returns to 0 (forward) when the target is gone, destroyed or out of 1.5x
+   * the enemy's attack range.
+   */
+  private updateEnemyTurrets(dt: number): void {
+    const step = ENEMY_TURRET_TURN_RATE * dt;
+    for (const [id, aim] of this.enemyAim) {
+      const obj = this.enemies.get(id);
+      if (!obj) continue;
+      if (aim.turret === undefined) aim.turret = obj.getObjectByName('turret') ?? null;
+      const turret = aim.turret;
+      if (!turret) continue;
+
+      let desired = 0; // forward along the hull
+      const target =
+        aim.targetId !== null
+          ? this.game.buildings.towers.find((t) => t.id === aim.targetId)
+          : undefined;
+      const towerEntry = target && !target.destroyed ? this.towers.get(target.id) : undefined;
+      if (towerEntry) {
+        const towerPos = towerEntry.object.position;
+        const maxRange = ENEMIES[aim.kind].attack.range * 1.5 * TILE;
+        const dx = towerPos.x - obj.position.x;
+        const dz = towerPos.z - obj.position.z;
+        if (Math.hypot(dx, dz) <= maxRange) {
+          // Same convention as aimTower: the models face +X, so a target at
+          // world offset (dx, dz) needs world yaw atan2(-dz, dx); subtract the
+          // hull's own yaw to get the angle relative to the hull.
+          desired = Math.atan2(-dz, dx) - obj.rotation.y;
+        }
+      }
+
+      aim.yaw = turnToward(aim.yaw, desired, step);
+      turret.rotation.y = aim.yaw;
     }
   }
 
@@ -413,6 +572,7 @@ diffuseColor.rgb *= vColor.rgb * detail;
     for (const id of removed) {
       const obj = this.enemies.get(id);
       this.enemies.delete(id);
+      this.enemyAim.delete(id);
       const bar = this.healthBars.get(id);
       if (bar) {
         bar.group.visible = false;
@@ -528,18 +688,90 @@ diffuseColor.rgb *= vColor.rgb * detail;
     bar.fg.material = fraction > 0.5 ? BAR_GREEN : fraction > 0.25 ? BAR_YELLOW : BAR_RED;
   }
 
-  /** Point a tower's turret at `target` (tile coords) by rotating its 'turret' child. */
+  /**
+   * Point a tower at `target` (tile coords). The turret (or, for a squad,
+   * every rifleman from his own spot) does not snap: the desired yaw is
+   * stored here and turned towards smoothly in `update`.
+   */
   aimTower(towerId: number, target: Vec2): void {
     const entry = this.towers.get(towerId);
     if (!entry) return;
     const tower = this.game.buildings.towers.find((t) => t.id === towerId);
     if (!tower || tower.destroyed) return;
-    const turret = entry.object.getObjectByName('turret');
-    if (!turret) return;
-    const from = entry.object.position;
     const to = tileToWorld(target.x, target.y, this.map);
-    const angle = Math.atan2(-(to.z - from.z), to.x - from.x) - entry.object.rotation.y;
-    turret.rotation.y = angle;
+
+    if (entry.crew.length > 0) {
+      this.aimSquadCrew(entry, to);
+      return;
+    }
+
+    const from = entry.object.position;
+    entry.desiredYaw = Math.atan2(-(to.z - from.z), to.x - from.x) - entry.object.rotation.y;
+  }
+
+  /**
+   * Order the squad's riflemen onto `to`. Each rifleman aims from his own
+   * spot, so the six angles differ slightly (parallax), and each gets a
+   * fixed per-index reaction delay (0 to CREW_MAX_DELAY seconds) so the line
+   * does not turn in sync. The squad's 'turret' node itself never rotates.
+   */
+  private aimSquadCrew(entry: TowerEntry, to: THREE.Vector3): void {
+    const parentYaw = crewParentYaw(entry.crew[0].node);
+    const last = Math.max(1, entry.crew.length - 1);
+    for (let i = 0; i < entry.crew.length; i++) {
+      const soldier = entry.crew[i];
+      const from = soldier.node.getWorldPosition(new THREE.Vector3());
+      soldier.desired = Math.atan2(-(to.z - from.z), to.x - from.x) - parentYaw;
+      soldier.wait = (i / last) * CREW_MAX_DELAY;
+    }
+  }
+
+  /**
+   * Collect the squad's crew_0..crew_5 nodes into the entry. Other kinds (or
+   * models without crew nodes) end up with an empty list and fall back to
+   * rotating their 'turret' node.
+   */
+  private collectCrew(entry: TowerEntry): void {
+    entry.crew = [];
+    if (entry.kind !== 'squad') return;
+    for (let i = 0; i < CREW_COUNT; i++) {
+      const node = entry.object.getObjectByName(`crew_${i}`);
+      if (node) entry.crew.push({ node, wait: 0, desired: 0 });
+    }
+  }
+
+  /**
+   * Turn the towers towards the yaw stored by `aimTower`: turrets at most
+   * 120 degrees/s, squad riflemen at most 180 degrees/s after their reaction
+   * delay. Destroyed towers keep their burnt tilt and are left alone.
+   */
+  private updateTowerAim(dt: number): void {
+    for (const entry of this.towers.values()) {
+      if (entry.destroyed) continue;
+      if (entry.crew.length > 0) {
+        const step = CREW_TURN_RATE * dt;
+        for (const soldier of entry.crew) {
+          if (soldier.wait > 0) {
+            soldier.wait -= dt;
+            continue;
+          }
+          soldier.node.rotation.y = turnToward(
+            soldier.node.rotation.y,
+            soldier.desired,
+            step,
+          );
+        }
+        continue;
+      }
+      if (entry.desiredYaw === null) continue;
+      const turret = entry.object.getObjectByName('turret');
+      if (!turret) continue;
+      turret.rotation.y = turnToward(
+        turret.rotation.y,
+        entry.desiredYaw,
+        TOWER_TURRET_TURN_RATE * dt,
+      );
+    }
   }
 
   /** World positions of every destroyed tower, keyed by tower id. */
@@ -582,15 +814,29 @@ diffuseColor.rgb *= vColor.rgb * detail;
       if (!entry) {
         const object = this.models.tower(tower.kind, tower.level);
         this.scene.add(object);
-        entry = { object, level: tower.level, destroyed: false };
+        entry = {
+          object,
+          kind: tower.kind,
+          level: tower.level,
+          destroyed: false,
+          desiredYaw: null,
+          crew: [],
+        };
+        this.collectCrew(entry);
         this.towers.set(tower.id, entry);
         this.towerHealthBars.set(tower.id, this.createHealthBar(TOWER_BAR_HEIGHT));
       } else if (entry.level !== tower.level) {
         // Level changed: swap in a model with the new rank markers.
-        this.scene.remove(entry.object);
+        const previous = entry.object;
+        this.scene.remove(previous);
         entry.object = this.models.tower(tower.kind, tower.level);
         entry.level = tower.level;
         this.scene.add(entry.object);
+        this.collectCrew(entry);
+        // Carry the aim pose over so the swap does not snap it back, and keep
+        // the stored crew aim in step with the carried pose.
+        carryAimPose(previous, entry.object);
+        for (const soldier of entry.crew) soldier.desired = soldier.node.rotation.y;
         // The new model needs the destroyed look applied again if it still is.
         if (tower.destroyed) this.applyBurntLook(entry);
       }

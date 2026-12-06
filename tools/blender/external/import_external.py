@@ -176,18 +176,43 @@ def _prepare(cfg):
     return [obj for obj in bpy.data.objects if obj.type == 'MESH']
 
 
+def _needles(value):
+    """Normalise a models.json turret/barrel field to a list of needles.
+
+    The field is one string or a list of strings. A needle that starts with
+    '=' has to equal the whole object name, which keeps a short name such as
+    'Object_4' from also picking up 'Object_40'.
+    """
+    if not value:
+        return []
+    if isinstance(value, str):
+        value = [value]
+    return [str(needle).lower() for needle in value if needle]
+
+
+def _matches(name, needles):
+    """True when the already lowercased object `name` matches any needle."""
+    for needle in needles:
+        if needle.startswith('='):
+            if name == needle[1:]:
+                return True
+        elif needle in name:
+            return True
+    return False
+
+
 def _group(meshes, cfg):
     """Split meshes by name into (turret, barrel, body) object lists."""
-    turret_needle = (cfg.get('turret') or '').lower()
-    barrel_needle = (cfg.get('barrel') or '').lower()
+    turret_needles = _needles(cfg.get('turret'))
+    barrel_needles = _needles(cfg.get('barrel'))
     groups = ([], [], [])
     for obj in meshes:
         name = obj.name.lower()
         # The barrel needle comes first: a part called e.g. "Turret_Barrel" is
         # the gun tube, not the turret it sits on.
-        if barrel_needle and barrel_needle in name:
+        if _matches(name, barrel_needles):
             groups[1].append(obj)
-        elif turret_needle and turret_needle in name:
+        elif _matches(name, turret_needles):
             groups[0].append(obj)
         else:
             groups[2].append(obj)
@@ -430,6 +455,25 @@ def _recolor(meshes, entries):
                 print(f'recolored {material.name} -> {entry.get("color")}')
 
 
+def _set_origin_at_muzzle(barrel):
+    """Move the barrel object's origin to the muzzle: the centre of the
+    vertices at the front (+X) tip of the gun tube. The game reads the barrel
+    node's world position as the point where muzzle flash and tracers start."""
+    mesh = barrel.data
+    points = [barrel.matrix_world @ Vector(v.co) for v in mesh.vertices]
+    if not points:
+        return
+    min_x = min(p.x for p in points)
+    max_x = max(p.x for p in points)
+    tip = [p for p in points if p.x >= max_x - (max_x - min_x) * 1e-3]
+    if not tip:
+        return
+    centre = sum(tip, Vector()) / len(tip)
+    bpy.context.scene.cursor.location = centre
+    _select([barrel])
+    bpy.ops.object.origin_set(type='ORIGIN_CURSOR')
+
+
 def _assemble(body, turret, barrel, out_name):
     """Create the root empty and parent the parts to it; return the root."""
     root = empty(out_name)
@@ -444,14 +488,16 @@ def _assemble(body, turret, barrel, out_name):
         bpy.ops.object.origin_set(type='ORIGIN_CURSOR')
         parent(turret, root)
     if barrel is not None:
+        _set_origin_at_muzzle(barrel)
         parent(barrel, turret if turret is not None else root)
     return root
 
 
-def _warn_missing(key, part, needle, group):
+def _warn_missing(key, part, needles, group):
     """Warn when a turret/barrel needle matches no mesh; carry on without it."""
-    if needle and not group:
-        print(f'warning: {key}: no mesh matches {part} {needle!r}, '
+    needles = _needles(needles)
+    if needles and not group:
+        print(f'warning: {key}: no mesh matches {part} {needles!r}, '
               f'continuing without it', file=sys.stderr)
 
 

@@ -157,7 +157,9 @@ export class Effects {
       this.spawnKill(kill);
     }
     for (const shot of events.enemyShots) {
-      this.spawnEnemyShot(shot);
+      // The enemy's turret starts tracking the tower it shot at.
+      world.enemyFired(shot.enemyId, shot.towerId, shot.enemyKind);
+      this.spawnEnemyShot(shot, world);
     }
     for (const destroyed of events.towersDestroyed) {
       this.spawnTowerDestroyed(destroyed);
@@ -602,12 +604,15 @@ export class Effects {
   }
 
   /** An enemy firing at a tower: light tracer or heavy shell + explosion. */
-  private spawnEnemyShot(shot: EnemyShotEvent): void {
+  private spawnEnemyShot(shot: EnemyShotEvent, world: World): void {
     const from = tileToWorld(shot.from.x, shot.from.y, this.map);
     const to = tileToWorld(shot.to.x, shot.to.y, this.map);
     const isLight = Effects.LIGHT_ENEMY_KINDS.has(shot.enemyKind);
-    const start = from.clone();
-    start.y += isLight ? 0.8 : 1.2;
+    // Start the tracer at the model's barrel when it has one; the tile anchor
+    // plus a height offset stays as the fallback.
+    const barrel = world.enemyMuzzle(shot.enemyId);
+    const start = barrel ? barrel.clone() : from.clone();
+    if (!barrel) start.y += isLight ? 0.8 : 1.2;
     const end = to.clone();
     end.y += 0.8;
 
@@ -640,8 +645,8 @@ export class Effects {
     }
 
     // Heavy weapon: muzzle blast at the enemy, shell tracer, small impact.
-    const muzzle = from.clone();
-    muzzle.y += 1.0;
+    const muzzle = barrel ? barrel.clone() : from.clone();
+    if (!barrel) muzzle.y += 1.0;
     this.spawnMuzzleBlast(muzzle, dir, true);
 
     const tracerMat = fadeMat(0xffaa55);

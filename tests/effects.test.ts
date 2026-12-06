@@ -199,15 +199,34 @@ describe('World.aimTower', () => {
     return { world, turret, towerId: tower!.id };
   }
 
+  /** Turn the turret until it settles (10 s at the 120 deg/s cap). */
+  function settle(world: World): void {
+    for (let i = 0; i < 200; i++) world.update(0.05);
+  }
+
+  it('turns smoothly instead of snapping to the target', () => {
+    const { world, turret, towerId } = towerTurret();
+    world.aimTower(towerId, { x: 4, y: 7 });
+    // One step at the 120 deg/s cap: clearly moving, far from -PI/2.
+    world.update(0.05);
+    expect(turret.rotation.y).toBeCloseTo(-((2 * Math.PI) / 3) * 0.05, 6);
+    settle(world);
+    expect(turret.rotation.y).toBeCloseTo(-Math.PI / 2, 6);
+  });
+
   it('points the turret at +X with rotation close to 0', () => {
     const { world, turret, towerId } = towerTurret();
+    world.aimTower(towerId, { x: 4, y: 7 });
+    settle(world);
     world.aimTower(towerId, { x: 5, y: 6 });
-    expect(turret.rotation.y).toBeCloseTo(0);
+    settle(world);
+    expect(turret.rotation.y).toBeCloseTo(0, 6);
   });
 
   it('points the turret at +y tiles (world +Z) with rotation -PI/2', () => {
     const { world, turret, towerId } = towerTurret();
     world.aimTower(towerId, { x: 4, y: 7 });
-    expect(turret.rotation.y).toBeCloseTo(-Math.PI / 2);
+    settle(world);
+    expect(turret.rotation.y).toBeCloseTo(-Math.PI / 2, 6);
   });
 });
