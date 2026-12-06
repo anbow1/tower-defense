@@ -5,6 +5,7 @@ import { TILE } from './render/coords';
 import { CameraRig } from './render/cameraRig';
 import { CameraControls } from './render/cameraControls';
 import { BuildPreview } from './render/buildPreview';
+import { Effects } from './render/effects';
 import { BuildController } from './ui/buildController';
 import { Hud } from './ui/hud';
 import { PointerInput } from './ui/pointer';
@@ -76,6 +77,7 @@ if (!hudRoot) {
 }
 const hud = new Hud(hudRoot, game, controller);
 const preview = new BuildPreview(scene);
+const effects = new Effects(scene, game.map);
 
 let hoverTile: Tile | null = null;
 const pointer = new PointerInput(
@@ -116,7 +118,11 @@ function animate(now: number): void {
   }
   controls.update(dt);
   rig.apply(camera);
+  pointer.refresh();
   world.sync();
+  effects.handle(events, world);
+  effects.update(dt);
+  world.updateBillboards(camera);
   hud.update();
   preview.show(hoverTile ? controller.preview(hoverTile.x, hoverTile.y) : null, game.map);
   preview.showSelection(controller.selectedTower(), game.map);

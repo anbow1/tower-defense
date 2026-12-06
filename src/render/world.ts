@@ -2,15 +2,28 @@ import * as THREE from 'three';
 import type { Game } from '../logic/game';
 import { enemyPosition } from '../logic/enemy';
 import { pathTiles } from '../logic/map';
-import type { GameMap } from '../logic/map';
+import type { GameMap, Vec2 } from '../logic/map';
 import { TILE, headingAt, tileToWorld } from './coords';
 import { createEnemyPlaceholder, createTowerPlaceholder, createWirePlaceholder } from './placeholders';
 import { diffIds } from './sync';
+import type { EnemyKind } from '../logic/types';
 
 // Shared geometries and materials, created once for the whole game.
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
 const UNIT_CYL = new THREE.CylinderGeometry(1, 1, 1, 10);
 const CONE = new THREE.ConeGeometry(1, 1, 8);
+
+// Enemy health bars: a dark background plane and a coloured foreground plane
+// whose origin sits on the left edge, so scaling x drains it to the right.
+const BAR_WIDTH = 0.8;
+const BAR_HEIGHT = 0.12;
+const BAR_BG_GEO = new THREE.PlaneGeometry(1, 1);
+const BAR_FG_GEO = new THREE.PlaneGeometry(1, 1);
+BAR_FG_GEO.translate(0.5, 0, 0);
+const BAR_BG_MAT = new THREE.MeshBasicMaterial({ color: 0x1a1a1a });
+const BAR_GREEN = new THREE.MeshBasicMaterial({ color: 0x3fc93f });
+const BAR_YELLOW = new THREE.MeshBasicMaterial({ color: 0xd9c531 });
+const BAR_RED = new THREE.MeshBasicMaterial({ color: 0xd93a2b });
 
 const MAT = {
   ground: new THREE.MeshStandardMaterial({ color: 0x4f6b32, roughness: 1 }),
@@ -56,6 +69,13 @@ interface TowerEntry {
   level: number;
 }
 
+/** A billboarded health bar floating above one enemy. */
+interface HealthBar {
+  group: THREE.Group;
+  fg: THREE.Mesh;
+  height: number;
+}
+
 /**
  * Owns every three.js object that mirrors the game state: the static map plus
  * the live enemies, towers and wires. `sync()` is called once per frame.
@@ -69,6 +89,7 @@ export class World {
   private readonly enemies = new Map<number, THREE.Group>();
   private readonly towers = new Map<number, TowerEntry>();
   private readonly wires = new Map<number, THREE.Group>();
+  private readonly healthBars = new Map<number, HealthBar>();
 
   constructor(scene: THREE.Scene, game: Game) {
     this.scene = scene;
@@ -190,6 +211,9 @@ export class World {
       const obj = this.enemies.get(id);
       if (obj) this.scene.remove(obj);
       this.enemies.delete(id);
+      const bar = this.healthBars.get(id);
+      if (bar) this.scene.remove(bar.group);
+      this.healthBars.delete(id);
     }
     for (const id of added) {
       const enemy = current.find((e) => e.id === id);
@@ -197,6 +221,7 @@ export class World {
       const obj = createEnemyPlaceholder(enemy.kind);
       this.scene.add(obj);
       this.enemies.set(id, obj);
+      this.healthBars.set(id, this.createHealthBar(enemy.kind));
     }
     for (const enemy of current) {
       const obj = this.enemies.get(enemy.id);
@@ -205,6 +230,53 @@ export class World {
       const w = tileToWorld(pos.x, pos.y, this.map);
       obj.position.copy(w);
       obj.rotation.y = headingAt(this.map, enemy.distance);
+      this.updateHealthBar(enemy, w);
+    }
+  }
+
+  /** Build the two-plane billboard bar for one enemy and attach it to the scene. */
+  private createHealthBar(kind: EnemyKind): HealthBar {
+    const group = new THREE.Group();
+    const bg = new THREE.Mesh(BAR_BG_GEO, BAR_BG_MAT);
+    bg.scale.set(BAR_WIDTH, BAR_HEIGHT, 1);
+    group.add(bg);
+    const fg = new THREE.Mesh(BAR_FG_GEO, BAR_GREEN);
+    fg.position.x = -BAR_WIDTH / 2;
+    fg.scale.set(BAR_WIDTH, BAR_HEIGHT, 1);
+    group.add(fg);
+    this.scene.add(group);
+    return { group, fg, height: kind === 'infantry' ? 1.1 : 1.4 };
+  }
+
+  /** Position the bar over the enemy, drain it by hp and recolour it. */
+  private updateHealthBar(enemy: { id: number; hp: number; maxHp: number }, world: THREE.Vector3): void {
+    const bar = this.healthBars.get(enemy.id);
+    if (!bar) return;
+    bar.group.position.set(world.x, bar.height, world.z);
+    const fraction = enemy.maxHp > 0 ? Math.max(0, Math.min(1, enemy.hp / enemy.maxHp)) : 0;
+    const damaged = enemy.hp < enemy.maxHp;
+    bar.group.visible = damaged;
+    if (!damaged) return;
+    bar.fg.scale.set(BAR_WIDTH * fraction, BAR_HEIGHT, 1);
+    bar.fg.material = fraction > 0.5 ? BAR_GREEN : fraction > 0.25 ? BAR_YELLOW : BAR_RED;
+  }
+
+  /** Point a tower's turret at `target` (tile coords) by rotating its 'turret' child. */
+  aimTower(towerId: number, target: Vec2): void {
+    const entry = this.towers.get(towerId);
+    if (!entry) return;
+    const turret = entry.object.getObjectByName('turret');
+    if (!turret) return;
+    const from = entry.object.position;
+    const to = tileToWorld(target.x, target.y, this.map);
+    const angle = Math.atan2(-(to.z - from.z), to.x - from.x) - entry.object.rotation.y;
+    turret.rotation.y = angle;
+  }
+
+  /** Face every health bar towards the camera. Call once per frame. */
+  updateBillboards(camera: THREE.Camera): void {
+    for (const bar of this.healthBars.values()) {
+      bar.group.quaternion.copy(camera.quaternion);
     }
   }
 

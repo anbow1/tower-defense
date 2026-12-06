@@ -247,6 +247,12 @@ export class Hud {
     const el = document.createElement(tag);
     if (className) el.className = className;
     if (text !== undefined) el.textContent = text;
+    // Buttons must never take keyboard focus, or a later Space press would
+    // "click" the focused button again. tabIndex + mousedown preventDefault.
+    if (el instanceof HTMLButtonElement) {
+      el.tabIndex = -1;
+      el.addEventListener('mousedown', (event) => event.preventDefault());
+    }
     parent.appendChild(el);
     return el;
   }

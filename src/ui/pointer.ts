@@ -34,6 +34,7 @@ export class PointerInput {
 
   private press: { button: number; x: number; y: number } | null = null;
   private lastTile: Tile | null = null;
+  private lastMouse: { x: number; y: number } | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -62,13 +63,13 @@ export class PointerInput {
     window.removeEventListener('mouseup', this.onMouseUp);
   }
 
-  /** Tile under the event, or null when the ray misses the map area. */
-  private tileAt(event: MouseEvent): Tile | null {
+  /** Tile under a client-space point, or null when the ray misses the map. */
+  private tileAtPoint(clientX: number, clientY: number): Tile | null {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return null;
     this.ndc.set(
-      ((event.clientX - rect.left) / rect.width) * 2 - 1,
-      -((event.clientY - rect.top) / rect.height) * 2 + 1,
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
     );
     this.raycaster.setFromCamera(this.ndc, this.camera);
     if (!this.raycaster.ray.intersectPlane(this.groundPlane, this.hit)) return null;
@@ -79,19 +80,33 @@ export class PointerInput {
     return tile;
   }
 
-  private onMouseMove = (event: MouseEvent): void => {
-    const tile = this.tileAt(event);
-    if (tile === this.lastTile) return;
-    if (tile && this.lastTile && tile.x === this.lastTile.x && tile.y === this.lastTile.y) return;
+  /** Report `tile` only when it differs from the last one reported. */
+  private setHover(tile: Tile | null): void {
+    const prev = this.lastTile;
+    if (tile === null && prev === null) return;
+    if (tile !== null && prev !== null && tile.x === prev.x && tile.y === prev.y) return;
     this.lastTile = tile;
     this.onHover(tile);
+  }
+
+  private onMouseMove = (event: MouseEvent): void => {
+    this.lastMouse = { x: event.clientX, y: event.clientY };
+    this.setHover(this.tileAtPoint(event.clientX, event.clientY));
   };
 
   private onMouseLeave = (): void => {
-    if (this.lastTile === null) return;
-    this.lastTile = null;
-    this.onHover(null);
+    this.setHover(null);
   };
+
+  /**
+   * Recompute the hovered tile from the last known mouse position. Call after
+   * the camera moves so the build preview stays correct when the keyboard pans
+   * while the mouse stands still.
+   */
+  refresh(): void {
+    if (!this.lastMouse) return;
+    this.setHover(this.tileAtPoint(this.lastMouse.x, this.lastMouse.y));
+  }
 
   private onMouseDown = (event: MouseEvent): void => {
     this.press = { button: event.button, x: event.clientX, y: event.clientY };
@@ -110,7 +125,7 @@ export class PointerInput {
     }
     if (press.button !== 0 || event.shiftKey) return;
 
-    const tile = this.tileAt(event);
+    const tile = this.tileAtPoint(event.clientX, event.clientY);
     if (tile) this.onClick(tile);
   };
 }
