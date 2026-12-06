@@ -18,16 +18,23 @@
   "mediumTank": {
     "file": "downloads/mediumTank.glb",
     "length": 1.3,
-    "yaw": 80,
+    "yaw": 90,
     "maxTris": 12000,
-    "credit": "[Panzer IV Medium Tank - Toshueyi](https://sketchfab.com/3d-models/panzer-iv-medium-tank-toshueyi-14c74d148326448c8edb5fee81be3894) by Joanthan To, CC BY 4.0"
+    "credit": "[Panzer IV Medium Tank - Toshueyi](https://sketchfab.com/3d-models/panzer-iv-medium-tank-toshueyi-14c74d148326448c8edb5fee81be3894) by Joanthan To, CC BY 4.0",
+    "rotate": [
+      0.5,
+      -21,
+      0
+    ],
+    "brighten": 1.7
   },
   "tiger": {
     "file": "downloads/tiger.glb",
     "length": 1.6,
     "yaw": 180,
     "maxTris": 12000,
-    "credit": "[low-poly PzKpfw VI Tiger I](https://sketchfab.com/3d-models/low-poly-pzkpfw-vi-tiger-i-0fa4787da49a4799ba1e39508b45c2a5) by D.U., CC BY 4.0"
+    "credit": "[low-poly PzKpfw VI Tiger I](https://sketchfab.com/3d-models/low-poly-pzkpfw-vi-tiger-i-0fa4787da49a4799ba1e39508b45c2a5) by D.U., CC BY 4.0",
+    "brighten": 1.7
   },
   "kingTiger": {
     "file": "downloads/kingTiger.glb",
@@ -66,7 +73,21 @@
     "length": 0.46,
     "yaw": 90,
     "maxTris": 6000,
-    "credit": "[Zündapp KS 750](https://sketchfab.com/3d-models/zundapp-ks-750-928847ca88d746dfaf27a5e296ef71a1) by assg709, CC BY 4.0"
+    "credit": "[Zündapp KS 750](https://sketchfab.com/3d-models/zundapp-ks-750-928847ca88d746dfaf27a5e296ef71a1) by assg709, CC BY 4.0",
+    "recolor": [
+      {
+        "match": "default",
+        "color": "#4b5147",
+        "metallic": 0,
+        "roughness": 0.7
+      },
+      {
+        "match": "tex_0084",
+        "color": "#1a1a1a",
+        "metallic": 0,
+        "roughness": 0.9
+      }
+    ]
   },
   "infantry": {
     "file": "downloads/infantry.glb",

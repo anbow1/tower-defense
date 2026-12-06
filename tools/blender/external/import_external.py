@@ -373,6 +373,63 @@ def _brighten_base_colors(meshes, factor):
         print(f'brightened {defaults} base color default value(s) x{factor:g}')
 
 
+def _srgb_to_linear(channel):
+    """Convert one sRGB channel in [0,1] to linear light."""
+    if channel <= 0.04045:
+        return channel / 12.92
+    return ((channel + 0.055) / 1.055) ** 2.4
+
+
+def _hex_to_linear(hex_color):
+    """'#rrggbb' (sRGB) to a linear (r, g, b) tuple for Principled BSDF."""
+    text = hex_color.lstrip('#')
+    channels = (int(text[0:2], 16) / 255.0, int(text[2:4], 16) / 255.0,
+                int(text[4:6], 16) / 255.0)
+    return tuple(_srgb_to_linear(c) for c in channels)
+
+
+def _recolor(meshes, entries):
+    """Recolor materials matching `match` (substring of material or object name,
+    case-insensitive) to a flat base color.
+
+    Each entry is {"match": str, "color": "#rrggbb", "metallic"?: float,
+    "roughness"?: float}. The sRGB hex is converted to linear light because
+    Principled BSDF default values are linear. Any image linked to the Base
+    Color input is unlinked first so the flat color shows. Metallic/roughness
+    are set when present in the entry."""
+    for entry in entries:
+        match = (entry.get('match') or '').lower()
+        if not match:
+            continue
+        color = _hex_to_linear(entry.get('color') or '#ffffff')
+        metallic = entry.get('metallic')
+        roughness = entry.get('roughness')
+        for obj in meshes:
+            obj_low = obj.name.lower()
+            for slot in obj.material_slots:
+                material = slot.material
+                if material is None:
+                    continue
+                if match not in material.name.lower() and match not in obj_low:
+                    continue
+                node_tree = material.node_tree
+                if node_tree is None:
+                    continue
+                for node in node_tree.nodes:
+                    if node.type != 'BSDF_PRINCIPLED':
+                        continue
+                    base = node.inputs.get('Base Color')
+                    if base is not None:
+                        for link in list(base.links):
+                            node_tree.links.remove(link)
+                        base.default_value = (color[0], color[1], color[2], 1.0)
+                    if metallic is not None and 'Metallic' in node.inputs:
+                        node.inputs['Metallic'].default_value = float(metallic)
+                    if roughness is not None and 'Roughness' in node.inputs:
+                        node.inputs['Roughness'].default_value = float(roughness)
+                print(f'recolored {material.name} -> {entry.get("color")}')
+
+
 def _assemble(body, turret, barrel, out_name):
     """Create the root empty and parent the parts to it; return the root."""
     root = empty(out_name)
@@ -448,6 +505,8 @@ def process(key, cfg):
     _exclude(cfg.get('exclude') or [])
     _drop_tiny_meshes()
     meshes = _prepare(cfg)
+    if cfg.get('recolor'):
+        _recolor(meshes, cfg['recolor'])
     turret_group, barrel_group, body_group = _group(meshes, cfg)
     _warn_missing(key, 'turret', cfg.get('turret'), turret_group)
     _warn_missing(key, 'barrel', cfg.get('barrel'), barrel_group)

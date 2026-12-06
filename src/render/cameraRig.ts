@@ -25,7 +25,7 @@ function clamp(v: number, min: number, max: number): number {
  */
 export class CameraRig {
   static limits = {
-    minDistance: 10,
+    minDistance: 6,
     maxDistance: 70,
     minPitch: 0.35,
     maxPitch: 1.45,
@@ -42,7 +42,7 @@ export class CameraRig {
   /** Angle above the horizon, radians. */
   pitch = 0.95;
   /** Distance from the target to the camera. */
-  distance = 38;
+  distance = 32;
 
   private bounds: CameraBounds;
 

@@ -41,12 +41,12 @@ describe('CameraRig', () => {
     expect(rig.target.z).toBe(MAP_BOUNDS.minZ);
   });
 
-  it('zoom clamps distance to [10, 70]', () => {
+  it('zoom clamps distance to [6, 70]', () => {
     const rig = new CameraRig(BIG);
     rig.zoom(1e6);
     expect(rig.distance).toBe(70);
     rig.zoom(-1e6);
-    expect(rig.distance).toBe(10);
+    expect(rig.distance).toBe(6);
   });
 
   it('orbit clamps pitch to [0.35, 1.45]', () => {
