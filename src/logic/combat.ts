@@ -64,6 +64,30 @@ export interface ShotEvent {
   splashRadius: number;
 }
 
+/** An enemy shot at a tower. `from` is the enemy, `to` the tower tile. */
+export interface EnemyShotEvent {
+  enemyId: number;
+  enemyKind: EnemyKind;
+  towerId: number;
+  from: Vec2;
+  to: Vec2;
+}
+
+/** A tower whose hit points reached zero from enemy fire. */
+export interface TowerDestroyedEvent {
+  towerId: number;
+  towerKind: TowerKind;
+  x: number;
+  y: number;
+  enemyId: number;
+}
+
+/** Everything one tick of enemy fire produced. */
+export interface EnemyAttackResult {
+  enemyShots: EnemyShotEvent[];
+  towersDestroyed: TowerDestroyedEvent[];
+}
+
 export interface KillEvent {
   enemyId: number;
   enemyKind: EnemyKind;
@@ -109,6 +133,7 @@ export function updateTowers(
   const kills: KillEvent[] = [];
 
   for (const tower of buildings.towers) {
+    if (tower.destroyed) continue;
     tower.cooldown = Math.max(0, tower.cooldown - dt);
     if (tower.cooldown > 0) continue;
 
@@ -159,6 +184,76 @@ function victimsOf(
   return enemies.filter(
     (enemy) => enemy.alive && distance(enemyPosition(enemy, map), targetPos) <= splashRadius,
   );
+}
+
+/**
+ * The tower the enemy should shoot: not destroyed and within its attack
+ * range, nearest to the enemy first. Ties break on lower tower id.
+ */
+export function findTowerTarget(enemy: Enemy, buildings: Buildings, map: GameMap): Tower | null {
+  const { range } = ENEMIES[enemy.kind].attack;
+  const position = enemyPosition(enemy, map);
+  let best: Tower | null = null;
+  let bestDist = Infinity;
+
+  for (const tower of buildings.towers) {
+    if (tower.destroyed) continue;
+    const dist = distance(position, tower);
+    if (dist > range) continue;
+    if (dist < bestDist || (dist === bestDist && best !== null && tower.id < best.id)) {
+      best = tower;
+      bestDist = dist;
+    }
+  }
+
+  return best;
+}
+
+/**
+ * Advance every alive enemy's attack cooldown by `dt` and fire whatever is
+ * ready at the nearest tower in range. An enemy with no target keeps its
+ * cooldown at 0, so it fires as soon as something comes in range. Enemies
+ * killed this tick are already `alive === false` and never shoot.
+ */
+export function updateEnemyAttacks(
+  enemies: Enemy[],
+  buildings: Buildings,
+  map: GameMap,
+  dt: number,
+): EnemyAttackResult {
+  const enemyShots: EnemyShotEvent[] = [];
+  const towersDestroyed: TowerDestroyedEvent[] = [];
+
+  for (const enemy of enemies) {
+    if (!enemy.alive) continue;
+    enemy.attackCooldown = Math.max(0, enemy.attackCooldown - dt);
+    if (enemy.attackCooldown > 0) continue;
+
+    const target = findTowerTarget(enemy, buildings, map);
+    if (!target) continue;
+
+    const { damage, fireRate } = ENEMIES[enemy.kind].attack;
+    enemyShots.push({
+      enemyId: enemy.id,
+      enemyKind: enemy.kind,
+      towerId: target.id,
+      from: enemyPosition(enemy, map),
+      to: { x: target.x, y: target.y },
+    });
+    enemy.attackCooldown = 1 / fireRate;
+
+    if (buildings.damageTower(target, damage)) {
+      towersDestroyed.push({
+        towerId: target.id,
+        towerKind: target.kind,
+        x: target.x,
+        y: target.y,
+        enemyId: enemy.id,
+      });
+    }
+  }
+
+  return { enemyShots, towersDestroyed };
 }
 
 /**

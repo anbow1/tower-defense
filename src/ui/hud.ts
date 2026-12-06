@@ -1,4 +1,5 @@
 import './hud.css';
+import { repairCost } from '../logic/buildings';
 import type { Tower } from '../logic/buildings';
 import { BARBED_WIRE, TOWERS } from '../logic/data';
 import { MAX_WAVES } from '../logic/game';
@@ -23,7 +24,7 @@ const PHASE_TEXT: Record<GamePhase, string> = {
 
 const HELP_TEXT =
   'WASD: move  Q/E: rotate  Right mouse: orbit  Shift+drag / middle mouse: pan  ' +
-  'Wheel: zoom  Space: next wave  1-5: build  U: upgrade  X: sell  Esc: cancel';
+  'Wheel: zoom  Space: next wave  1-5: build  U: upgrade  X: sell  R: repair  Esc: cancel';
 
 /** How long a transient message stays on screen, in milliseconds. */
 const MESSAGE_MS = 2500;
@@ -57,8 +58,12 @@ export class Hud {
   private readonly panel: HTMLElement;
   private readonly panelName: HTMLElement;
   private readonly panelLevel: HTMLElement;
+  /** HP text node inside the HP row; the DESTROYED span lives next to it. */
+  private readonly panelHpText: Text;
+  private readonly panelDestroyed: HTMLElement;
   private readonly panelKills: HTMLElement;
   private readonly upgradeButton: HTMLButtonElement;
+  private readonly repairButton: HTMLButtonElement;
   private readonly sellButton: HTMLButtonElement;
   private lastPanelKey = '';
 
@@ -111,11 +116,21 @@ export class Hud {
     this.panel = this.make('div', 'hud-panel hidden', root);
     this.panelName = this.make('h3', '', this.panel);
     this.panelLevel = this.make('div', 'hud-panel-row', this.panel);
+    const hpRow = this.make('div', 'hud-panel-row', this.panel);
+    this.panelHpText = document.createTextNode('');
+    hpRow.appendChild(this.panelHpText);
+    this.panelDestroyed = this.make('span', 'hud-destroyed', hpRow, ' DESTROYED');
+    this.panelDestroyed.style.display = 'none';
     this.panelKills = this.make('div', 'hud-panel-row', this.panel);
     this.upgradeButton = this.make('button', '', this.panel);
+    this.repairButton = this.make('button', '', this.panel);
     this.sellButton = this.make('button', '', this.panel);
     this.upgradeButton.addEventListener('click', () => {
       const msg = this.controller.upgradeSelected();
+      if (msg) this.showMessage(msg);
+    });
+    this.repairButton.addEventListener('click', () => {
+      const msg = this.controller.repairSelected();
       if (msg) this.showMessage(msg);
     });
     this.sellButton.addEventListener('click', () => {
@@ -210,10 +225,22 @@ export class Hud {
 
     // Selected tower panel.
     const tower = this.controller.selectedTower();
-    const key = tower ? `${tower.id}:${tower.level}:${tower.kills}` : '';
+    const key = tower
+      ? `${tower.id}:${tower.level}:${tower.kills}:${Math.ceil(tower.hp)}:${tower.destroyed}`
+      : '';
     if (key !== this.lastPanelKey) {
       this.lastPanelKey = key;
       this.updatePanel(tower);
+    }
+
+    // The repair button greys out with the wallet, which changes independently
+    // of the panel key, so check it every frame like the build buttons.
+    if (tower) {
+      const cost = repairCost(tower);
+      const grey = cost > 0 && !game.wallet.canAfford(cost);
+      if (this.repairButton.classList.contains('disabled') !== grey) {
+        this.repairButton.classList.toggle('disabled', grey);
+      }
     }
   }
 
@@ -227,12 +254,29 @@ export class Hud {
     this.panelLevel.textContent = `Level ${tower.level + 1}`;
     this.panelKills.textContent = `Kills: ${tower.kills}`;
 
+    const hpText = `HP ${Math.ceil(tower.hp)} / ${tower.maxHp}`;
+    if (this.panelHpText.nodeValue !== hpText) this.panelHpText.nodeValue = hpText;
+    const destroyedShown = this.panelDestroyed.style.display !== 'none';
+    if (destroyedShown !== tower.destroyed) {
+      this.panelDestroyed.style.display = tower.destroyed ? '' : 'none';
+    }
+
     const cost = this.game.buildings.upgradeCost(tower);
     if (cost === null) {
       this.upgradeButton.classList.add('hidden');
     } else {
       this.upgradeButton.classList.remove('hidden');
       this.upgradeButton.textContent = `Upgrade (U) - ${cost}`;
+    }
+    // A destroyed tower must be repaired before it can be upgraded.
+    this.upgradeButton.disabled = tower.destroyed;
+
+    const repair = repairCost(tower);
+    if (repair === 0) {
+      this.repairButton.style.display = 'none';
+    } else {
+      this.repairButton.style.display = '';
+      this.repairButton.textContent = `Repair ${repair} (R)`;
     }
     this.sellButton.textContent = `Sell (X) +${this.game.buildings.sellValue(tower)}`;
   }

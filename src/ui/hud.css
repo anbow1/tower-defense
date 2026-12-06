@@ -160,6 +160,11 @@
   display: none;
 }
 
+.hud-destroyed {
+  color: #ff5a4a;
+  font-weight: bold;
+}
+
 /* Help line, bottom left */
 .hud-help {
   position: absolute;

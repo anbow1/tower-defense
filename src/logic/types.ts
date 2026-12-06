@@ -22,11 +22,22 @@ export interface EnemyStats {
   reward: number;
   damageToBase: number;
   isVehicle: boolean;
+  /** How the enemy fights towers. */
+  attack: {
+    /** Hit points removed from a tower per shot. */
+    damage: number;
+    /** Range in tiles. */
+    range: number;
+    /** Shots per second. */
+    fireRate: number;
+  };
 }
 
 export interface TowerLevelStats {
   damage: number;
   range: number;
+  /** Max hit points of the tower at this level. */
+  hp: number;
   /** Shots per second. */
   fireRate: number;
   penetration: number;

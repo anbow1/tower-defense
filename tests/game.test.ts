@@ -138,6 +138,8 @@ describe('Game', () => {
     expect(game.update(0.1)).toEqual({
       shots: [],
       kills: [],
+      enemyShots: [],
+      towersDestroyed: [],
       spawned: [],
       leaked: [],
       waveCleared: null,

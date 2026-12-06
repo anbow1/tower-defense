@@ -1,3 +1,4 @@
+import { repairCost } from '../logic/buildings';
 import type { Tower } from '../logic/buildings';
 import { BARBED_WIRE, TOWERS } from '../logic/data';
 import type { Game } from '../logic/game';
@@ -21,8 +22,8 @@ const TOWER_TOOLS: readonly TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer'];
 
 /**
  * Turns mouse clicks and key presses into game actions: building, upgrading,
- * selling, selecting and starting waves. Pure logic, no DOM, no three.js, so
- * it is unit-testable.
+ * repairing, selling, selecting and starting waves. Pure logic, no DOM, no
+ * three.js, so it is unit-testable.
  */
 export class BuildController {
   tool: Tool = null;
@@ -111,11 +112,22 @@ export class BuildController {
   upgradeSelected(): string {
     const tower = this.selectedTower();
     if (!tower) return '';
+    if (tower.destroyed) return 'Repair it first';
     const cost = this.game.buildings.upgradeCost(tower);
     if (cost === null) return 'Max level';
     if (!this.game.wallet.canAfford(cost)) return 'Not enough points';
     if (!this.game.upgradeTower(tower)) return 'Not enough points';
     return `Upgraded to level ${tower.level + 1}`;
+  }
+
+  /** Repair the selected tower. '' when nothing is selected. */
+  repairSelected(): string {
+    const tower = this.selectedTower();
+    if (!tower) return '';
+    const cost = repairCost(tower);
+    if (cost === 0) return 'Nothing to repair';
+    if (!this.game.repairTower(tower)) return 'Not enough points';
+    return `Repaired for ${cost}`;
   }
 
   /** Sell the selected tower and clear the selection. '' when none selected. */
@@ -154,6 +166,8 @@ export class BuildController {
         return '';
       case 'KeyU':
         return this.upgradeSelected();
+      case 'KeyR':
+        return this.repairSelected();
       case 'KeyX':
       case 'Delete':
         return this.sellSelected();

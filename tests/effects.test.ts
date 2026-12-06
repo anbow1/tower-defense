@@ -52,7 +52,15 @@ describe('Effects', () => {
     const kills: KillEvent[] = [
       { enemyId: 1, enemyKind: 'tiger', towerId, reward: 10, position: { x: 5, y: 5 } },
     ];
-    return { shots, kills, spawned: [], leaked: [], waveCleared: null };
+    return {
+      shots,
+      kills,
+      enemyShots: [],
+      towersDestroyed: [],
+      spawned: [],
+      leaked: [],
+      waveCleared: null,
+    };
   }
 
   it('adds temporary objects on handle and removes them all after enough updates', () => {

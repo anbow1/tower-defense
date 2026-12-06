@@ -15,6 +15,8 @@ export interface Enemy {
   distance: number;
   /** Game time (seconds) until which the enemy is slowed; 0 means not slowed. */
   slowedUntil: number;
+  /** Seconds until the enemy can shoot a tower again; 0 means ready. */
+  attackCooldown: number;
   alive: boolean;
   reachedBase: boolean;
 }
@@ -32,6 +34,8 @@ export function createEnemy(id: number, kind: EnemyKind, hpMultiplier = 1): Enem
     speed: stats.speed,
     distance: 0,
     slowedUntil: 0,
+    // The first shot comes a little after spawning, not instantly.
+    attackCooldown: 0.5 / stats.attack.fireRate,
     alive: true,
     reachedBase: false,
   };

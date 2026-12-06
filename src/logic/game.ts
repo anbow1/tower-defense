@@ -1,5 +1,5 @@
-import { updateTowers, wireEffect } from './combat';
-import type { KillEvent, ShotEvent } from './combat';
+import { updateEnemyAttacks, updateTowers, wireEffect } from './combat';
+import type { EnemyShotEvent, KillEvent, ShotEvent, TowerDestroyedEvent } from './combat';
 import { Buildings } from './buildings';
 import type { Tower, Wire } from './buildings';
 import { ENEMIES } from './data';
@@ -17,6 +17,10 @@ export type GamePhase = 'building' | 'wave' | 'won' | 'lost';
 export interface GameEvents {
   shots: ShotEvent[];
   kills: KillEvent[];
+  /** Shots fired by enemies at towers. */
+  enemyShots: EnemyShotEvent[];
+  /** Towers whose hp reached zero from enemy fire. */
+  towersDestroyed: TowerDestroyedEvent[];
   spawned: Enemy[];
   leaked: Enemy[];
   /** The wave number that was just cleared, or null when nothing cleared. */
@@ -32,7 +36,15 @@ export const WAVE_CLEAR_BONUS_BASE = 25;
 export const MAX_STEP = 0.25;
 
 function emptyEvents(): GameEvents {
-  return { shots: [], kills: [], spawned: [], leaked: [], waveCleared: null };
+  return {
+    shots: [],
+    kills: [],
+    enemyShots: [],
+    towersDestroyed: [],
+    spawned: [],
+    leaked: [],
+    waveCleared: null,
+  };
 }
 
 /**
@@ -116,6 +128,16 @@ export class Game {
     events.shots = shots;
     events.kills = kills;
 
+    // 3b. Enemies return fire; killed this tick they are already dead.
+    const { enemyShots, towersDestroyed } = updateEnemyAttacks(
+      this.enemies,
+      this.buildings,
+      this.map,
+      step,
+    );
+    events.enemyShots = enemyShots;
+    events.towersDestroyed = towersDestroyed;
+
     // 4. Drop the dead from the field.
     this.enemies = this.enemies.filter((enemy) => enemy.alive);
 
@@ -151,6 +173,12 @@ export class Game {
   upgradeTower(tower: Tower): boolean {
     if (!this.canManage) return false;
     return this.buildings.upgradeTower(tower, this.wallet);
+  }
+
+  /** Pay to restore a damaged or destroyed tower to full health. */
+  repairTower(tower: Tower): boolean {
+    if (!this.canManage) return false;
+    return this.buildings.repairTower(tower, this.wallet);
   }
 
   /** Sell a tower back; returns the points earned, 0 when not allowed. */

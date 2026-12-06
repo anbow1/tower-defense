@@ -16,6 +16,12 @@ export interface Tower {
   /** Points spent on this tower, base price plus all upgrades. */
   invested: number;
   kills: number;
+  /** Current hit points. */
+  hp: number;
+  /** Hit points at full health for the current level. */
+  maxHp: number;
+  /** True once hp has reached 0; the tower stops firing until repaired. */
+  destroyed: boolean;
 }
 
 export interface Wire {
@@ -27,6 +33,16 @@ export interface Wire {
 
 /** Fraction of the invested points a player gets back when selling. */
 export const SELL_REFUND_RATE = 0.6;
+
+/** Fraction of the invested points charged for a fully destroyed tower's repair. */
+export const REPAIR_COST_RATE = 0.5;
+
+/** Points to fully repair a tower. 0 when it is already at full health. */
+export function repairCost(tower: Tower): number {
+  if (tower.hp >= tower.maxHp) return 0;
+  const fraction = 1 - tower.hp / tower.maxHp;
+  return Math.max(1, Math.ceil(tower.invested * REPAIR_COST_RATE * fraction));
+}
 
 /** Stats of a tower's current level. */
 export function towerStats(tower: Tower): TowerLevelStats {
@@ -76,6 +92,9 @@ export class Buildings {
       cooldown: 0,
       invested: cost,
       kills: 0,
+      hp: TOWERS[kind].levels[0].hp,
+      maxHp: TOWERS[kind].levels[0].hp,
+      destroyed: false,
     };
     this.towers.push(tower);
     return tower;
@@ -87,17 +106,44 @@ export class Buildings {
     return next ? next.cost : null;
   }
 
-  /** Pay for the next level. Returns false without spending when unaffordable. */
+  /** Pay for the next level. Returns false without spending when unaffordable or destroyed. */
   upgradeTower(tower: Tower, wallet: Wallet): boolean {
+    if (tower.destroyed) return false;
     const cost = this.upgradeCost(tower);
     if (cost === null) return false;
     if (!wallet.spend(cost)) return false;
+    const oldMax = tower.maxHp;
     tower.level += 1;
     tower.invested += cost;
+    // Upgrading adds the new armour on top; it does not heal existing damage.
+    const newMax = towerStats(tower).hp;
+    tower.maxHp = newMax;
+    tower.hp += newMax - oldMax;
+    return true;
+  }
+
+  /** Pay to restore a tower to full health. False when nothing to repair or unaffordable. */
+  repairTower(tower: Tower, wallet: Wallet): boolean {
+    const cost = repairCost(tower);
+    if (cost === 0) return false;
+    if (!wallet.spend(cost)) return false;
+    tower.hp = tower.maxHp;
+    tower.destroyed = false;
+    return true;
+  }
+
+  /** Hit a tower for `amount`. Returns true when this hit destroyed it. */
+  damageTower(tower: Tower, amount: number): boolean {
+    if (amount <= 0 || tower.destroyed) return false;
+    tower.hp -= amount;
+    if (tower.hp > 0) return false;
+    tower.hp = 0;
+    tower.destroyed = true;
     return true;
   }
 
   sellValue(tower: Tower): number {
+    if (tower.destroyed) return Math.floor(tower.invested * SELL_REFUND_RATE * 0.5);
     return Math.floor(tower.invested * SELL_REFUND_RATE);
   }
 

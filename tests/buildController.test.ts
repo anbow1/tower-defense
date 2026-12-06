@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { BuildController } from '../src/ui/buildController';
+import { repairCost } from '../src/logic/buildings';
 import { Game, START_POINTS } from '../src/logic/game';
 import { BARBED_WIRE, TOWERS } from '../src/logic/data';
 
@@ -111,6 +112,55 @@ describe('BuildController', () => {
     expect(controller.upgradeSelected()).toBe('');
   });
 
+  it('repairSelected does nothing without a selection', () => {
+    expect(controller.repairSelected()).toBe('');
+  });
+
+  it('repairSelected reports Nothing to repair for a full-hp tower', () => {
+    const tower = game.buildTower('mg', 1, 1)!;
+    controller.click(1, 1);
+    expect(tower.hp).toBe(tower.maxHp);
+    expect(controller.repairSelected()).toBe('Nothing to repair');
+  });
+
+  it('repairs a damaged tower: spends exactly the cost and restores hp', () => {
+    const tower = game.buildTower('mg', 1, 1)!;
+    controller.click(1, 1);
+    game.buildings.damageTower(tower, 50);
+    const cost = repairCost(tower);
+    expect(cost).toBeGreaterThan(0);
+    const before = game.wallet.points;
+
+    expect(controller.repairSelected()).toBe(`Repaired for ${cost}`);
+    expect(tower.hp).toBe(tower.maxHp);
+    expect(tower.destroyed).toBe(false);
+    expect(game.wallet.points).toBe(before - cost);
+  });
+
+  it('repairSelected refuses a destroyed tower without enough points', () => {
+    const tower = game.buildTower('mg', 1, 1)!;
+    controller.click(1, 1);
+    game.buildings.damageTower(tower, tower.maxHp);
+    expect(tower.destroyed).toBe(true);
+    game.wallet.spend(game.wallet.points); // drain the wallet
+
+    expect(controller.repairSelected()).toBe('Not enough points');
+    expect(tower.destroyed).toBe(true);
+    expect(tower.hp).toBe(0);
+    expect(game.wallet.points).toBe(0);
+  });
+
+  it('upgradeSelected on a destroyed tower says Repair it first and does not spend', () => {
+    const tower = game.buildTower('mg', 1, 1)!;
+    controller.click(1, 1);
+    game.buildings.damageTower(tower, tower.maxHp);
+    const before = game.wallet.points;
+
+    expect(controller.upgradeSelected()).toBe('Repair it first');
+    expect(game.wallet.points).toBe(before);
+    expect(tower.level).toBe(0);
+  });
+
   it('sells the selected tower, pays out and clears the selection', () => {
     const tower = game.buildTower('mg', 1, 1)!;
     controller.click(1, 1);
@@ -197,6 +247,16 @@ describe('BuildController', () => {
     controller.click(2, 2);
     expect(controller.handleKey('Delete')).toMatch(/^Sold for /);
     expect(game.buildings.towerAt(2, 2)).toBeUndefined();
+  });
+
+  it('KeyR repairs the selection', () => {
+    const tower = game.buildTower('mg', 1, 1)!;
+    controller.click(1, 1);
+    game.buildings.damageTower(tower, 50);
+
+    expect(controller.handleKey('KeyR')).toMatch(/^Repaired for /);
+    expect(tower.hp).toBe(tower.maxHp);
+    expect(tower.destroyed).toBe(false);
   });
 
   it('unknown keys do nothing', () => {
