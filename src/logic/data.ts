@@ -182,3 +182,15 @@ export const TOWERS: Record<TowerKind, TowerStats> = {
  * on wire; vehicles with armor >= 20 crush it (taking it down) instead.
  */
 export const BARBED_WIRE = { cost: 15, slowFactor: 0.4, hp: 60 };
+
+/**
+ * Sandbag wall built along one edge of a tile. It stops enemy fire, not
+ * movement: enemies keep walking the road.
+ */
+export const SANDBAG_WALL = { cost: 40, hp: 300 };
+
+/**
+ * Share of its attack damage a non-vehicle enemy does to a wall. Only the
+ * guns of vehicles, `ENEMIES[kind].isVehicle`, bite sandbags properly.
+ */
+export const WALL_INFANTRY_FACTOR = 0.3;

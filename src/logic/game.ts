@@ -5,9 +5,10 @@ import type {
   KillEvent,
   ShotEvent,
   TowerDestroyedEvent,
+  WallDestroyedEvent,
 } from './combat';
 import { Buildings } from './buildings';
-import type { Tower, Wire } from './buildings';
+import type { Tower, Wall, WallSide, Wire } from './buildings';
 import { ENEMIES } from './data';
 import { Score, Wallet } from './economy';
 import { createEnemy, enemyLane, isHeavy, moveEnemy } from './enemy';
@@ -31,6 +32,8 @@ export interface GameEvents {
   enemyShots: EnemyShotEvent[];
   /** Towers whose hp reached zero from enemy fire. */
   towersDestroyed: TowerDestroyedEvent[];
+  /** Sandbag walls whose hp reached zero from enemy fire. */
+  wallsDestroyed: WallDestroyedEvent[];
   spawned: Enemy[];
   leaked: Enemy[];
   /** V2 rocket launches and landings, in the order they happened. */
@@ -109,6 +112,7 @@ function emptyEvents(): GameEvents {
     bazookaShots: [],
     enemyShots: [],
     towersDestroyed: [],
+    wallsDestroyed: [],
     spawned: [],
     leaked: [],
     strikes: [],
@@ -236,7 +240,7 @@ export class Game {
     this.collectStrikes(events, step);
 
     // 3c. Enemies return fire; killed this tick they are already dead.
-    const { enemyShots, towersDestroyed } = updateEnemyAttacks(
+    const { enemyShots, towersDestroyed, wallsDestroyed } = updateEnemyAttacks(
       this.enemies,
       this.buildings,
       this.map,
@@ -244,6 +248,7 @@ export class Game {
     );
     events.enemyShots = enemyShots;
     events.towersDestroyed = towersDestroyed;
+    events.wallsDestroyed = wallsDestroyed;
 
     // 4. Drop the dead from the field.
     this.enemies = this.enemies.filter((enemy) => enemy.alive);
@@ -356,5 +361,23 @@ export class Game {
   buildWire(x: number, y: number): Wire | null {
     if (!this.canManage) return null;
     return this.buildings.placeWire(x, y, this.wallet);
+  }
+
+  /** Raise a sandbag wall on a tile edge. Null when the phase, the edge or the wallet says no. */
+  buildWall(x: number, y: number, side: WallSide): Wall | null {
+    if (!this.canManage) return null;
+    return this.buildings.placeWall(x, y, side, this.wallet);
+  }
+
+  /** Pay to restore a damaged or destroyed wall to full health. */
+  repairWall(wall: Wall): boolean {
+    if (!this.canManage) return false;
+    return this.buildings.repairWall(wall, this.wallet);
+  }
+
+  /** Sell a wall back; returns the points earned, 0 when not allowed. */
+  sellWall(wall: Wall): number {
+    if (!this.canManage) return 0;
+    return this.buildings.sellWall(wall, this.wallet);
   }
 }

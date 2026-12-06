@@ -185,6 +185,7 @@ describe('enemy turrets', () => {
         },
       ],
       towersDestroyed: [],
+      wallsDestroyed: [],
     };
     effects.handle(events, world);
     advance(world, 200);

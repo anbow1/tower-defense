@@ -175,6 +175,7 @@ describe('Effects particles', () => {
       bazookaShots: [],
       enemyShots: [],
       towersDestroyed: [],
+      wallsDestroyed: [],
       spawned: [],
       leaked: [],
       strikes: [],

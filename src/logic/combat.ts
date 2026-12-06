@@ -1,7 +1,7 @@
-import { BARBED_WIRE, ENEMIES } from './data';
+import { BARBED_WIRE, ENEMIES, WALL_INFANTRY_FACTOR } from './data';
 import { enemyPosition } from './enemy';
 import type { Enemy } from './enemy';
-import { towerStats } from './buildings';
+import { blockingWall, towerStats } from './buildings';
 import type { Buildings, Tower } from './buildings';
 import type { GameMap, Vec2 } from './map';
 import type { EnemyKind, TowerKind } from './types';
@@ -64,13 +64,15 @@ export interface ShotEvent {
   splashRadius: number;
 }
 
-/** An enemy shot at a tower. `from` is the enemy, `to` the tower tile. */
+/** An enemy shot at a tower. `from` is the enemy, `to` where the shot landed. */
 export interface EnemyShotEvent {
   enemyId: number;
   enemyKind: EnemyKind;
   towerId: number;
   from: Vec2;
   to: Vec2;
+  /** Set when a wall stopped the shot: `to` is then the wall, not the tower. */
+  wallId?: number;
 }
 
 /** A bazooka shot fired by an infantry squad at an armoured vehicle. */
@@ -100,10 +102,21 @@ export interface TowerDestroyedEvent {
   enemyId: number;
 }
 
+/** A sandbag wall whose hit points reached zero from enemy fire. */
+export interface WallDestroyedEvent {
+  wallId: number;
+  /** Canonical tile of the edge the wall stood on. */
+  x: number;
+  y: number;
+  side: 'N' | 'W';
+  enemyId: number;
+}
+
 /** Everything one tick of enemy fire produced. */
 export interface EnemyAttackResult {
   enemyShots: EnemyShotEvent[];
   towersDestroyed: TowerDestroyedEvent[];
+  wallsDestroyed: WallDestroyedEvent[];
 }
 
 export interface KillEvent {
@@ -300,6 +313,10 @@ export function findTowerTarget(enemy: Enemy, buildings: Buildings, map: GameMap
  * ready at the nearest tower in range. An enemy with no target keeps its
  * cooldown at 0, so it fires as soon as something comes in range. Enemies
  * killed this tick are already `alive === false` and never shoot.
+ *
+ * A standing sandbag wall across the line of fire takes the shot instead of
+ * the tower. Non-vehicle enemies only scratch it for
+ * `WALL_INFANTRY_FACTOR` of their damage; vehicles do full damage.
  */
 export function updateEnemyAttacks(
   enemies: Enemy[],
@@ -309,6 +326,7 @@ export function updateEnemyAttacks(
 ): EnemyAttackResult {
   const enemyShots: EnemyShotEvent[] = [];
   const towersDestroyed: TowerDestroyedEvent[] = [];
+  const wallsDestroyed: WallDestroyedEvent[] = [];
 
   for (const enemy of enemies) {
     if (!enemy.alive) continue;
@@ -319,12 +337,43 @@ export function updateEnemyAttacks(
     if (!target) continue;
 
     const { damage, fireRate } = ENEMIES[enemy.kind].attack;
+    const from = enemyPosition(enemy, map);
+    const towerPoint: Vec2 = { x: target.x, y: target.y };
+
+    const blocker = blockingWall(buildings.walls, from, towerPoint);
+    if (blocker) {
+      const wallDamage = ENEMIES[enemy.kind].isVehicle
+        ? damage
+        : damage * WALL_INFANTRY_FACTOR;
+
+      enemyShots.push({
+        enemyId: enemy.id,
+        enemyKind: enemy.kind,
+        towerId: target.id,
+        from,
+        to: blocker.point,
+        wallId: blocker.wall.id,
+      });
+      enemy.attackCooldown = 1 / fireRate;
+
+      if (buildings.damageWall(blocker.wall, wallDamage)) {
+        wallsDestroyed.push({
+          wallId: blocker.wall.id,
+          x: blocker.wall.x,
+          y: blocker.wall.y,
+          side: blocker.wall.side,
+          enemyId: enemy.id,
+        });
+      }
+      continue;
+    }
+
     enemyShots.push({
       enemyId: enemy.id,
       enemyKind: enemy.kind,
       towerId: target.id,
-      from: enemyPosition(enemy, map),
-      to: { x: target.x, y: target.y },
+      from,
+      to: towerPoint,
     });
     enemy.attackCooldown = 1 / fireRate;
 
@@ -339,7 +388,7 @@ export function updateEnemyAttacks(
     }
   }
 
-  return { enemyShots, towersDestroyed };
+  return { enemyShots, towersDestroyed, wallsDestroyed };
 }
 
 /**
