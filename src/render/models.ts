@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { EnemyKind, TowerKind } from '../logic/types';
 import { createEnemyPlaceholder, createTowerPlaceholder, createWirePlaceholder } from './placeholders';
 
@@ -53,11 +54,25 @@ export function allModelKeys(): string[] {
  * has no template (load failed or not loaded yet) the cheap placeholder from
  * `placeholders.ts` is used instead, so the game always renders something.
  */
+/** True when `root` or any of its descendants is a skinned mesh. */
+function containsSkinnedMesh(root: THREE.Object3D): boolean {
+  let found = false;
+  root.traverse((object) => {
+    if ((object as THREE.SkinnedMesh).isSkinnedMesh) found = true;
+  });
+  return found;
+}
+
 export class ModelLibrary {
   private readonly templates: Map<string, THREE.Object3D>;
+  private readonly animations: Map<string, THREE.AnimationClip[]>;
 
-  constructor(templates: Map<string, THREE.Object3D> = new Map()) {
+  constructor(
+    templates: Map<string, THREE.Object3D> = new Map(),
+    animations: Map<string, THREE.AnimationClip[]> = new Map(),
+  ) {
     this.templates = templates;
+    this.animations = animations;
   }
 
   /** True when a real model template is loaded for `key`. */
@@ -65,13 +80,22 @@ export class ModelLibrary {
     return this.templates.has(key);
   }
 
+  /** Animation clips stored with the template for `key`; empty when none. */
+  clips(key: string): THREE.AnimationClip[] {
+    return this.animations.get(key) ?? [];
+  }
+
   /** Clone of the template for `key`, or `fallback()` when there is none. */
   private instantiate(key: string, fallback: () => THREE.Object3D): THREE.Object3D {
     const template = this.templates.get(key);
     if (!template) return fallback();
     // clone(true) shares geometry and materials with the template on purpose:
-    // one copy of each GPU resource, many objects.
-    const clone = template.clone(true);
+    // one copy of each GPU resource, many objects. Skinned meshes need
+    // SkeletonUtils.clone, which rebuilds the skeleton so every instance
+    // animates independently (a plain Object3D.clone breaks skinning).
+    const clone = containsSkinnedMesh(template)
+      ? cloneSkinned(template)
+      : template.clone(true);
     clone.name = key;
     return clone;
   }
@@ -124,6 +148,7 @@ export async function loadModelLibrary(
   const keys = [...allModelKeys(), ...DECOR_KEYS];
   const loader = new GLTFLoader();
   const templates = new Map<string, THREE.Object3D>();
+  const animations = new Map<string, THREE.AnimationClip[]>();
   let settled = 0;
 
   await Promise.allSettled(
@@ -138,6 +163,7 @@ export async function loadModelLibrary(
           }
         });
         templates.set(key, gltf.scene);
+        if (gltf.animations.length > 0) animations.set(key, gltf.animations);
       } catch (error) {
         console.warn(`[models] could not load ${key}.glb; using the placeholder instead`, error);
       } finally {
@@ -147,5 +173,5 @@ export async function loadModelLibrary(
     }),
   );
 
-  return new ModelLibrary(templates);
+  return new ModelLibrary(templates, animations);
 }

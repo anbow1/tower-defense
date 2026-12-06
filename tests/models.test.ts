@@ -4,9 +4,10 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { Game } from '../src/logic/game';
+import { createEnemy } from '../src/logic/enemy';
 import type { TowerKind } from '../src/logic/types';
 import { DECOR_KEYS, ENEMY_KINDS, ModelLibrary, allModelKeys, towerModelKey } from '../src/render/models';
-import { World } from '../src/render/world';
+import { ENEMY_SCALE, World } from '../src/render/world';
 
 const MODELS_DIR = fileURLToPath(new URL('../public/models/', import.meta.url));
 const TOWER_KINDS: TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer'];
@@ -24,6 +25,35 @@ function makeTigerTemplate(): THREE.Group {
   const template = new THREE.Group();
   template.name = 'tiger';
   template.add(turret);
+  return template;
+}
+
+/**
+ * A minimal stand-in for a skinned .glb: two bones, a Skeleton and one
+ * SkinnedMesh with skinIndex/skinWeight attributes, bound to the skeleton.
+ */
+function makeSkinnedTemplate(): THREE.Group {
+  const root = new THREE.Bone();
+  const tip = new THREE.Bone();
+  tip.position.y = 1;
+  root.add(tip);
+  const geo = new THREE.BoxGeometry(0.2, 1, 0.2);
+  geo.translate(0, 0.5, 0);
+  const count = geo.attributes.position.count;
+  const skinIndex = new Uint16Array(count * 4);
+  const skinWeight = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    skinIndex[4 * i] = 0;
+    skinWeight[4 * i] = 1;
+  }
+  geo.setAttribute('skinIndex', new THREE.BufferAttribute(skinIndex, 4));
+  geo.setAttribute('skinWeight', new THREE.BufferAttribute(skinWeight, 4));
+  const skinMesh = new THREE.SkinnedMesh(geo, new THREE.MeshStandardMaterial());
+  skinMesh.add(root);
+  skinMesh.bind(new THREE.Skeleton([root, tip]));
+  const template = new THREE.Group();
+  template.name = 'infantry';
+  template.add(skinMesh);
   return template;
 }
 
@@ -132,5 +162,114 @@ describe('World with a ModelLibrary', () => {
 
     game.sellTower(tower!);
     expect(() => world.sync()).not.toThrow();
+  });
+});
+
+describe('ModelLibrary animations', () => {
+  it('stores clips per key and returns an empty array when none', () => {
+    const clip = new THREE.AnimationClip('walk', 1, []);
+    const library = new ModelLibrary(new Map(), new Map([['infantry', [clip]]]));
+    expect(library.clips('infantry')).toEqual([clip]);
+    expect(library.clips('tiger')).toEqual([]);
+  });
+
+  it('clones a skinned template with its own skeleton', () => {
+    const template = makeSkinnedTemplate();
+    const library = new ModelLibrary(new Map([['infantry', template]]));
+    const clone = library.enemy('infantry');
+    expect(clone).not.toBe(template);
+
+    let templateSkin: THREE.SkinnedMesh | undefined;
+    let cloneSkin: THREE.SkinnedMesh | undefined;
+    template.traverse((o) => {
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) templateSkin = o as THREE.SkinnedMesh;
+    });
+    clone.traverse((o) => {
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) cloneSkin = o as THREE.SkinnedMesh;
+    });
+
+    expect(templateSkin, 'template has a SkinnedMesh').toBeDefined();
+    expect(cloneSkin, 'clone has a SkinnedMesh').toBeDefined();
+    expect(cloneSkin!.skeleton).not.toBe(templateSkin!.skeleton);
+    expect(cloneSkin!.skeleton.bones[0]).not.toBe(templateSkin!.skeleton.bones[0]);
+    // Geometry and materials stay shared with the template.
+    expect(cloneSkin!.geometry).toBe(templateSkin!.geometry);
+    expect(cloneSkin!.material).toBe(templateSkin!.material);
+  });
+});
+
+describe('World enemy animations', () => {
+  /** A world whose library has walk and death clips for infantry. */
+  function makeAnimatedWorld(): { scene: THREE.Scene; game: Game; world: World } {
+    const scene = new THREE.Scene();
+    const game = new Game();
+    const library = new ModelLibrary(
+      new Map(),
+      new Map([
+        [
+          'infantry',
+          [
+            // Drives the root scale, so a running mixer is observable.
+            new THREE.AnimationClip('walk', 1, [
+              new THREE.VectorKeyframeTrack('.scale', [0, 0.5], [1, 1, 1, 2, 2, 2]),
+            ]),
+            new THREE.AnimationClip('death', 3.5, []),
+          ],
+        ],
+      ]),
+    );
+    return { scene, game, world: new World(scene, game, library) };
+  }
+
+  it('gives an infantry enemy a walk mixer', () => {
+    const { scene, game, world } = makeAnimatedWorld();
+    game.enemies.push(createEnemy(1, 'infantry'));
+    world.sync();
+    const obj = scene.getObjectByName('infantry');
+    expect(obj).toBeDefined();
+    expect(obj!.scale.x).toBe(ENEMY_SCALE);
+
+    world.update(0.25);
+    // The walk track drives scale; without a mixer it would stay at ENEMY_SCALE.
+    expect(obj!.scale.x).not.toBe(ENEMY_SCALE);
+    expect(obj!.scale.x).toBeGreaterThanOrEqual(1);
+    expect(obj!.scale.x).toBeLessThanOrEqual(2);
+  });
+
+  it('keeps a killed enemy as a corpse, gone after death clip + 4 s', () => {
+    const { scene, game, world } = makeAnimatedWorld();
+    game.enemies.push(createEnemy(1, 'infantry'));
+    world.sync();
+    const obj = scene.getObjectByName('infantry');
+    expect(obj).toBeDefined();
+    const childrenWithBar = scene.children.length;
+
+    // Killed: gone from the game, marked for the renderer.
+    game.enemies = [];
+    world.markKilled([1]);
+    world.sync();
+    // The body stays in the scene as a corpse; only the health bar went away.
+    expect(scene.getObjectByName('infantry')).toBe(obj);
+    expect(scene.children.length).toBe(childrenWithBar - 1);
+
+    // Still there before death duration (3.5 s) + linger (4 s).
+    for (let t = 0; t < 7.4; t += 0.1) world.update(0.1);
+    expect(scene.getObjectByName('infantry')).toBe(obj);
+
+    // Gone after death duration + 4.1 s in total.
+    for (let t = 0; t < 0.3; t += 0.1) world.update(0.1);
+    expect(scene.getObjectByName('infantry')).toBeUndefined();
+  });
+
+  it('removes a leaked enemy immediately', () => {
+    const { scene, game, world } = makeAnimatedWorld();
+    game.enemies.push(createEnemy(1, 'infantry'));
+    world.sync();
+    expect(scene.getObjectByName('infantry')).toBeDefined();
+
+    // Leaked: gone from the game, but never marked as killed.
+    game.enemies = [];
+    world.sync();
+    expect(scene.getObjectByName('infantry')).toBeUndefined();
   });
 });

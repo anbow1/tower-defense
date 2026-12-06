@@ -19,6 +19,12 @@ const UNIT_CYL = new THREE.CylinderGeometry(1, 1, 1, 10);
 /** Visual scale factor for every enemy model (game logic is unaffected). */
 export const ENEMY_SCALE = 3;
 
+/** Base walking speed of infantry in tiles/s; walk animation speed scales against it. */
+const INFANTRY_BASE_SPEED = 1.2;
+
+/** Seconds a corpse stays in the scene after its death clip has finished. */
+const CORPSE_LINGER = 4;
+
 /**
  * Sideways lane offset (world units) for enemy `id`, so enemies sharing a
  * road stretch do not drive through each other. Deterministic per id.
@@ -118,6 +124,16 @@ export class World {
   private readonly terrain: Terrain;
 
   private readonly enemies = new Map<number, THREE.Object3D>();
+  /** Animation mixers of the living enemies, keyed by enemy id. */
+  private readonly mixers = new Map<number, THREE.AnimationMixer>();
+  /** Enemy ids killed this frame; consumed by the next `sync`. */
+  private readonly killed = new Set<number>();
+  /** Dead enemies still lying in the scene, with their remaining lifetime. */
+  private readonly corpses: {
+    object: THREE.Object3D;
+    mixer: THREE.AnimationMixer;
+    timeLeft: number;
+  }[] = [];
   private readonly towers = new Map<number, TowerEntry>();
   private readonly wires = new Map<number, THREE.Object3D>();
   private readonly healthBars = new Map<number, HealthBar>();
@@ -255,6 +271,28 @@ export class World {
     this.syncWires();
   }
 
+  /** Remember which enemies died this frame, so `sync` plays their death. */
+  markKilled(enemyIds: number[]): void {
+    for (const id of enemyIds) this.killed.add(id);
+  }
+
+  /**
+   * Advance every animation mixer (living enemies and corpses) and the corpse
+   * timers. Call once per frame.
+   */
+  update(dt: number): void {
+    for (const mixer of this.mixers.values()) mixer.update(dt);
+    for (let i = this.corpses.length - 1; i >= 0; i--) {
+      const corpse = this.corpses[i];
+      corpse.mixer.update(dt);
+      corpse.timeLeft -= dt;
+      if (corpse.timeLeft <= 0) {
+        this.scene.remove(corpse.object);
+        this.corpses.splice(i, 1);
+      }
+    }
+  }
+
   private syncEnemies(): void {
     const current = this.game.enemies;
     const { added, removed } = diffIds(
@@ -263,12 +301,28 @@ export class World {
     );
     for (const id of removed) {
       const obj = this.enemies.get(id);
-      if (obj) this.scene.remove(obj);
       this.enemies.delete(id);
       const bar = this.healthBars.get(id);
-      if (bar) this.scene.remove(bar.group);
-      this.healthBars.delete(id);
+      if (bar) {
+        bar.group.visible = false;
+        this.scene.remove(bar.group);
+        this.healthBars.delete(id);
+      }
+      const mixer = this.mixers.get(id);
+      this.mixers.delete(id);
+      // A killed enemy with a death clip stays as a corpse; a leaked one
+      // (reached the base) disappears right away, as before.
+      const death =
+        obj && mixer && this.killed.has(id)
+          ? this.models.clips(obj.name).find((clip) => clip.name === 'death')
+          : undefined;
+      if (obj && mixer && death) {
+        this.makeCorpse(obj, mixer, death);
+      } else if (obj) {
+        this.scene.remove(obj);
+      }
     }
+    this.killed.clear();
     for (const id of added) {
       const enemy = current.find((e) => e.id === id);
       if (!enemy) continue;
@@ -277,6 +331,7 @@ export class World {
       this.scene.add(obj);
       this.enemies.set(id, obj);
       this.healthBars.set(id, this.createHealthBar(enemyBarHeight(enemy.kind)));
+      this.startWalk(id, obj, enemy.kind, enemy.speed);
     }
     for (const enemy of current) {
       const obj = this.enemies.get(enemy.id);
@@ -296,6 +351,39 @@ export class World {
       obj.rotation.y = h;
       this.updateHealthBar(this.healthBars.get(enemy.id), enemy, w);
     }
+  }
+
+  /**
+   * Play the `walk` clip on a freshly created enemy, looping. The start time
+   * is a deterministic offset from the id so soldiers do not march in sync,
+   * and the playback speed follows the enemy's own speed relative to the
+   * infantry base speed (slowed enemies walk slower).
+   */
+  private startWalk(id: number, object: THREE.Object3D, kind: EnemyKind, speed: number): void {
+    const walk = this.models.clips(kind).find((clip) => clip.name === 'walk');
+    if (!walk) return;
+    const mixer = new THREE.AnimationMixer(object);
+    const action = mixer.clipAction(walk);
+    action.play();
+    action.time = fract(Math.sin(id * 12.9898) * 43758.5453) * walk.duration;
+    mixer.timeScale = speed / INFANTRY_BASE_SPEED;
+    this.mixers.set(id, mixer);
+  }
+
+  /** Keep a killed enemy in the scene: stop walking, play the death once. */
+  private makeCorpse(
+    object: THREE.Object3D,
+    mixer: THREE.AnimationMixer,
+    death: THREE.AnimationClip,
+  ): void {
+    mixer.stopAllAction();
+    mixer.timeScale = 1;
+    const action = mixer.clipAction(death);
+    // The repeat hint is ignored for LoopOnce; the typings require it.
+    action.setLoop(THREE.LoopOnce, 0);
+    action.clampWhenFinished = true;
+    action.reset().play();
+    this.corpses.push({ object, mixer, timeLeft: death.duration + CORPSE_LINGER });
   }
 
   /** Build the two-plane billboard bar and attach it to the scene. */

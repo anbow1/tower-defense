@@ -159,6 +159,9 @@ async function start(): Promise<void> {
     const dt = Math.min((now - last) / 1000, MAX_STEP);
     last = now;
     const events = game.update(dt);
+    // Remember this frame's deaths before syncing, so killed enemies play
+    // their death animation as a corpse instead of vanishing.
+    world.markKilled(events.kills.map((kill) => kill.enemyId));
     if (events.waveCleared !== null) {
       const bonus = WAVE_CLEAR_BONUS_BASE + 5 * events.waveCleared;
       hud.showMessage(`Wave ${events.waveCleared} cleared! +${bonus}`);
@@ -167,6 +170,7 @@ async function start(): Promise<void> {
     rig.apply(camera);
     pointer.refresh();
     world.sync();
+    world.update(dt);
     effects.syncBurning(world.burningTowers());
     effects.handle(events, world);
     effects.update(dt);
