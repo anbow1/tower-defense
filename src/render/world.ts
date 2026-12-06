@@ -30,7 +30,7 @@ const CORPSE_LINGER = 4;
  * road stretch do not drive through each other. Deterministic per id.
  */
 export function laneOffset(id: number): number {
-  return [-0.6, 0, 0.6][((id * 7) % 3 + 3) % 3];
+  return [-0.9, 0, 0.9][((id * 7) % 3 + 3) % 3];
 }
 
 // Enemy health bars: a dark background plane and a coloured foreground plane
@@ -207,7 +207,7 @@ export class World {
 
       // Dirt road.
       const d = this.terrain.distanceToRoad(x, z);
-      mixColor(c, [0.22, 0.16, 0.09], 1 - smoothstep(1.3, 2.0, d));
+      mixColor(c, [0.22, 0.16, 0.09], 1 - smoothstep(1.8, 2.8, d));
 
       colors[i * 3] = c[0];
       colors[i * 3 + 1] = c[1];

@@ -25,37 +25,37 @@ interface TierDef {
 
 /** Enemy tiers from light to heavy, in progression order. */
 const TIERS: TierDef[] = [
-  { kind: 'infantry', firstWave: 1, interval: 1.0 },
-  { kind: 'motorcycle', firstWave: 3, interval: 1.2 },
-  { kind: 'halftrack', firstWave: 5, interval: 1.5 },
-  { kind: 'artillery', firstWave: 7, interval: 1.8 },
-  { kind: 'lightTank', firstWave: 9, interval: 2.0 },
-  { kind: 'mediumTank', firstWave: 11, interval: 2.4 },
-  { kind: 'tiger', firstWave: 13, interval: 3.0 },
-  { kind: 'kingTiger', firstWave: 15, interval: 3.5 },
-  { kind: 'maus', firstWave: 17, interval: 4.0 },
+  { kind: 'infantry', firstWave: 1, interval: 1.4 },
+  { kind: 'motorcycle', firstWave: 3, interval: 1.7 },
+  { kind: 'halftrack', firstWave: 5, interval: 2.1 },
+  { kind: 'artillery', firstWave: 7, interval: 2.5 },
+  { kind: 'lightTank', firstWave: 9, interval: 2.8 },
+  { kind: 'mediumTank', firstWave: 11, interval: 3.4 },
+  { kind: 'tiger', firstWave: 13, interval: 4.2 },
+  { kind: 'kingTiger', firstWave: 15, interval: 4.9 },
+  { kind: 'maus', firstWave: 17, interval: 5.6 },
 ];
 
 function tierCount(kind: EnemyKind, n: number): number {
   switch (kind) {
     case 'infantry':
-      return 6 + 2 * n;
+      return 3 + n;
     case 'motorcycle':
-      return n;
+      return Math.ceil(n / 2);
     case 'halftrack':
-      return n - 3;
+      return Math.ceil((n - 3) / 2);
     case 'artillery':
-      return n - 5;
+      return Math.ceil((n - 5) / 2);
     case 'lightTank':
-      return n - 7;
+      return Math.ceil((n - 7) / 2);
     case 'mediumTank':
-      return n - 9;
+      return Math.ceil((n - 9) / 3);
     case 'tiger':
-      return n - 11;
+      return Math.ceil((n - 11) / 3);
     case 'kingTiger':
-      return n - 13;
+      return Math.ceil((n - 13) / 4);
     case 'maus':
-      return 1 + Math.floor((n - 17) / 2);
+      return 1 + Math.floor((n - 17) / 3);
   }
 }
 
@@ -75,7 +75,7 @@ export function buildWave(n: number): Wave {
       interval: tier.interval,
     });
   });
-  return { number: n, groups, hpMultiplier: 1 + 0.08 * (n - 1) };
+  return { number: n, groups, hpMultiplier: 1 + 0.1 * (n - 1) };
 }
 
 /** The set of enemy kinds appearing in a wave. */

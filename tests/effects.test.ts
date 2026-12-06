@@ -40,7 +40,7 @@ describe('EffectPool', () => {
 describe('Effects', () => {
   function fakeEvents(towerId: number): GameEvents {
     const shots: ShotEvent[] = [
-      { towerId, towerKind: 'mg', targetId: 1, from: { x: 1, y: 1 }, to: { x: 5, y: 5 }, splashRadius: 0 },
+      { towerId, towerKind: 'mg', targetId: 1, from: { x: 1, y: 1 }, to: { x: 4, y: 6 }, splashRadius: 0 },
       {
         towerId,
         towerKind: 'howitzer',
@@ -86,7 +86,7 @@ describe('Effects', () => {
     const scene = new THREE.Scene();
     const game = new Game();
     const world = new World(scene, game);
-    const tower = game.buildTower('mg', 5, 5);
+    const tower = game.buildTower('mg', 4, 6);
     expect(tower).not.toBeNull();
     world.sync();
 
@@ -94,11 +94,11 @@ describe('Effects', () => {
     const before = scene.children.length;
 
     const enemyShots: EnemyShotEvent[] = [
-      { enemyId: 1, enemyKind: 'infantry', towerId: tower!.id, from: { x: 1, y: 1 }, to: { x: 5, y: 5 } },
-      { enemyId: 2, enemyKind: 'tiger', towerId: tower!.id, from: { x: 2, y: 1 }, to: { x: 5, y: 5 } },
+      { enemyId: 1, enemyKind: 'infantry', towerId: tower!.id, from: { x: 1, y: 1 }, to: { x: 4, y: 6 } },
+      { enemyId: 2, enemyKind: 'tiger', towerId: tower!.id, from: { x: 2, y: 1 }, to: { x: 4, y: 6 } },
     ];
     const towersDestroyed: TowerDestroyedEvent[] = [
-      { towerId: tower!.id, towerKind: 'mg', x: 5, y: 5, enemyId: 2 },
+      { towerId: tower!.id, towerKind: 'mg', x: 4, y: 6, enemyId: 2 },
     ];
     const events = fakeEvents(tower!.id);
     events.enemyShots = enemyShots;
@@ -116,7 +116,7 @@ describe('Effects', () => {
     const scene = new THREE.Scene();
     const game = new Game();
     const world = new World(scene, game);
-    const tower = game.buildTower('mg', 5, 5);
+    const tower = game.buildTower('mg', 4, 6);
     expect(tower).not.toBeNull();
     world.sync();
 
@@ -125,7 +125,7 @@ describe('Effects', () => {
       shots: [],
       kills: [],
       enemyShots: [],
-      towersDestroyed: [{ towerId: tower!.id, towerKind: 'mg', x: 5, y: 5, enemyId: 1 }],
+      towersDestroyed: [{ towerId: tower!.id, towerKind: 'mg', x: 4, y: 6, enemyId: 1 }],
       spawned: [],
       leaked: [],
       waveCleared: null,
@@ -187,7 +187,7 @@ describe('World.aimTower', () => {
     const scene = new THREE.Scene();
     const game = new Game();
     const world = new World(scene, game);
-    const tower = game.buildTower('mg', 5, 5);
+    const tower = game.buildTower('mg', 4, 6);
     expect(tower).not.toBeNull();
     world.sync();
     const group = scene.children.find((c) => c.name === 'mg') as THREE.Group;
@@ -197,13 +197,13 @@ describe('World.aimTower', () => {
 
   it('points the turret at +X with rotation close to 0', () => {
     const { world, turret, towerId } = towerTurret();
-    world.aimTower(towerId, { x: 6, y: 5 });
+    world.aimTower(towerId, { x: 5, y: 6 });
     expect(turret.rotation.y).toBeCloseTo(0);
   });
 
   it('points the turret at +y tiles (world +Z) with rotation -PI/2', () => {
     const { world, turret, towerId } = towerTurret();
-    world.aimTower(towerId, { x: 5, y: 6 });
+    world.aimTower(towerId, { x: 4, y: 7 });
     expect(turret.rotation.y).toBeCloseTo(-Math.PI / 2);
   });
 });

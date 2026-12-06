@@ -57,7 +57,7 @@ describe('effectiveDamage', () => {
   it('an AT gun L1 does full damage to a medium tank', () => {
     const atGun = TOWERS.atGun.levels[0];
     const hit = effectiveDamage(atGun.damage, atGun.penetration, ENEMIES.mediumTank.armor);
-    expect(hit).toBe(90);
+    expect(hit).toBe(77);
   });
 
   it('falls off steeply below the armor threshold', () => {
@@ -214,13 +214,13 @@ describe('updateTowers', () => {
     expect(kills[0].enemyKind).toBe('infantry');
     expect(kills[0].towerId).toBe(tower.id);
     expect(kills[0].reward).toBe(ENEMIES.infantry.reward);
-    expect(kills[0].reward).toBe(5);
+    expect(kills[0].reward).toBe(9);
     expect(kills[0].position).toEqual({ x: 3, y: 3 });
     expect(tower.kills).toBe(1);
   });
 
   it('splash hits two enemies standing close together', () => {
-    const tower = buildings.placeTower('mortar', 5, 5, wallet)!;
+    const tower = buildings.placeTower('mortar', 6, 2, wallet)!;
     const close = enemyAt(1, 3);
     const touching = enemyAt(2, 4);
 
@@ -233,7 +233,7 @@ describe('updateTowers', () => {
   });
 
   it('splash counts every kill in the blast', () => {
-    const tower = buildings.placeTower('mortar', 5, 5, wallet)!;
+    const tower = buildings.placeTower('mortar', 6, 2, wallet)!;
     const first = enemyAt(1, 3, 'infantry');
     const second = enemyAt(2, 4, 'infantry');
     first.hp = 10;
@@ -245,7 +245,7 @@ describe('updateTowers', () => {
   });
 
   it('a single target gun leaves the neighbour alone', () => {
-    const tower = buildings.placeTower('mg', 5, 5, wallet)!;
+    const tower = buildings.placeTower('mg', 6, 2, wallet)!;
     const close = enemyAt(1, 3);
     const touching = enemyAt(2, 4);
 

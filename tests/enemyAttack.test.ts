@@ -142,14 +142,14 @@ describe('updateEnemyAttacks', () => {
   });
 
   it('keeps the cooldown at 0 with no target and fires as soon as one comes in range', () => {
-    // Distance 20 puts the enemy at tile (12, 11), far from any tower.
+    // Distance 20 puts the enemy near tile (13, 9), far from any tower.
     const enemy = enemyAt(1, 20);
     const far = updateEnemyAttacks([enemy], buildings, DEFAULT_MAP, 5);
     expect(far.enemyShots).toHaveLength(0);
     expect(enemy.attackCooldown).toBe(0);
 
     // A tower appears next to the enemy: the enemy fires on the very next tick.
-    const tower: Tower = buildings.placeTower('mg', 12, 10, wallet)!;
+    const tower: Tower = buildings.placeTower('mg', 12, 8, wallet)!;
     const result = updateEnemyAttacks([enemy], buildings, DEFAULT_MAP, 0);
     expect(result.enemyShots).toHaveLength(1);
     expect(result.enemyShots[0].towerId).toBe(tower.id);

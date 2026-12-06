@@ -95,10 +95,10 @@ describe('Game', () => {
     const game = new Game();
     // MG nests hugging the first path segment, next to the spawn.
     for (const [x, y] of [
+      [1, 2],
+      [1, 4],
       [3, 2],
       [3, 4],
-      [5, 2],
-      [5, 4],
     ] as const) {
       expect(game.buildTower('mg', x, y)).not.toBeNull();
     }

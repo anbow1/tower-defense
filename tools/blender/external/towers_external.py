@@ -36,18 +36,22 @@ OUT_DIR = os.path.join(REPO, 'public', 'models')
 JPEG_QUALITY = 85
 # Longest texture side kept in the tower files. The imported guns come in at
 # 1024; capping to 512 keeps the detailed atGun gun (two ~1 MB maps) inside the
-# 3 MB per-file budget. Crew (512) and sandbags (untextured) are unaffected.
+# per-file budget. Crew textures are exempt and capped at CREW_MAX_TEXTURE
+# (1024) so the soldier detail survives; sandbags are untextured.
 MAX_TEXTURE = 512
+CREW_MAX_TEXTURE = 1024
 
 # Per-kind geometry. radius is the base sandbag-ring radius at level 0; the
 # sandbag rows are scaled 2.5x in their local Y (thickness) and Z (height).
 # gun_scale multiplies the imported gun so it towers over the old size.
 # gap_back leaves the rear of the ring open (for the crew and a big recoil).
 KINDS = {
-    'mg': {'radius': 0.75, 'gap_back': False, 'gun_scale': 4.0},
-    'mortar': {'radius': 0.75, 'gap_back': False, 'gun_scale': 4.0},
-    'atGun': {'radius': 0.80, 'gap_back': True, 'gun_scale': 2.6},
-    'howitzer': {'radius': 0.85, 'gap_back': True, 'gun_scale': 2.2},
+    # Gun sizes rise MG < mortar < AT gun < howitzer, all below a light tank
+    # (0.95 x ENEMY_SCALE 3 = 2.85 long in the game).
+    'mg': {'radius': 0.70, 'gap_back': False, 'gun_scale': 2.0},
+    'mortar': {'radius': 0.75, 'gap_back': False, 'gun_scale': 3.4},
+    'atGun': {'radius': 1.0, 'gap_back': True, 'gun_scale': 2.45},
+    'howitzer': {'radius': 1.10, 'gap_back': True, 'gun_scale': 2.25},
 }
 # Uniform scale applied to the whole tower root content per level (0, 1, 2).
 GROWTH = (1.0, 1.15, 1.3)
@@ -56,11 +60,12 @@ OUTER_RING_OFFSET = 0.25
 # Sandbag rows are stretched this much in local Y (thickness) and Z (height).
 SAND_SCALE = 2.5
 # Crew positions in turret space (x forward, y left), feet on the ground.
+# Exactly two soldiers per kind, kneeling inside the sandbag ring.
 CREW_POS = {
-    'mg': [(-0.55, 0.35), (-0.55, -0.35)],
-    'mortar': [(-0.35, 0.45), (-0.35, -0.45), (-0.70, 0.0)],
-    'atGun': [(-0.20, 0.55), (-0.20, -0.55), (-0.75, 0.15)],
-    'howitzer': [(-0.20, 0.55), (-0.20, -0.55), (-0.75, 0.15)],
+    'mg': [(-0.50, 0.30), (-0.50, -0.30)],
+    'mortar': [(-0.35, 0.40), (-0.35, -0.40)],
+    'atGun': [(-0.35, 0.55), (-0.35, -0.55)],
+    'howitzer': [(-0.35, 0.65), (-0.35, -0.65)],
 }
 
 
@@ -203,14 +208,75 @@ def add_gun(root, kind, level):
     return turret
 
 
+def _bbox_turret_space(obj, turret_inv):
+    """(min, max) corners of obj's bounding box expressed in turret space."""
+    mins = Vector((math.inf, math.inf, math.inf))
+    maxs = Vector((-math.inf, -math.inf, -math.inf))
+    for corner in obj.bound_box:
+        point = turret_inv @ (obj.matrix_world @ Vector(corner))
+        mins = Vector(map(min, mins, point))
+        maxs = Vector(map(max, maxs, point))
+    return mins, maxs
+
+
+def _boxes_overlap(a_min, a_max, b_min, b_max):
+    """True when two axis-aligned boxes intersect (strict, shared faces ok)."""
+    return (a_min.x < b_max.x and a_max.x > b_min.x and
+            a_min.y < b_max.y and a_max.y > b_min.y and
+            a_min.z < b_max.z and a_max.z > b_min.z)
+
+
+def _push_crew_clear_of_gun(turret, kind, crew_objs):
+    """Push any crew member whose box intersects the gun's box (both in turret
+    space) further out along +/-y until it clears, then print final positions."""
+    bpy.context.view_layer.update()
+    turret_inv = turret.matrix_world.inverted()
+    g_min = Vector((math.inf, math.inf, math.inf))
+    g_max = Vector((-math.inf, -math.inf, -math.inf))
+    for child in turret.children:
+        if child.type != 'MESH' or child.name.startswith('crew_'):
+            continue
+        c_min, c_max = _bbox_turret_space(child, turret_inv)
+        g_min = Vector(map(min, g_min, c_min))
+        g_max = Vector(map(max, g_max, c_max))
+    if math.isinf(g_min.x):  # no gun mesh found under the turret
+        return
+    step = 0.05
+    finals = []
+    for crew in crew_objs:
+        # The crew has no rotation and scale 1 with an identity parent inverse,
+        # so its turret-space box is just its local box translated by location.
+        l_min = Vector((math.inf, math.inf, math.inf))
+        l_max = Vector((-math.inf, -math.inf, -math.inf))
+        for corner in crew.bound_box:
+            v = Vector(corner)
+            l_min = Vector(map(min, l_min, v))
+            l_max = Vector(map(max, l_max, v))
+        x, y = crew.location.x, crew.location.y
+        sign = 1.0 if y >= 0.0 else -1.0
+        for _ in range(80):  # at most 4.0 units of push
+            c_min = Vector((l_min.x + x, l_min.y + y, l_min.z))
+            c_max = Vector((l_max.x + x, l_max.y + y, l_max.z))
+            if not _boxes_overlap(c_min, c_max, g_min, g_max):
+                break
+            y += sign * step
+        crew.location = (x, y, 0.0)
+        finals.append((crew.name, x, y))
+    print(f'  crew {kind} final: ' +
+          ', '.join(f'{n}=({fx:.2f}, {fy:.2f})' for n, fx, fy in finals))
+
+
 def add_crew(turret, kind):
     """Place linked duplicates of the crew soldier under the turret so they turn
-    with the gun. Each faces +X (no extra rotation), feet on the ground."""
+    with the gun. Each faces +X (no extra rotation), feet on the ground. A crew
+    member whose box would intersect the gun's box is pushed further out along y
+    until it clears the gun."""
     imported = _import_glb(os.path.join(BUILD, 'crew_soldier.glb'))
     meshes = [obj for obj in imported if obj.type == 'MESH']
     if not meshes:
         raise RuntimeError('crew_soldier.glb contains no mesh object')
     template = meshes[0]
+    crew_objs = []
     for i, (x, y) in enumerate(CREW_POS[kind]):
         crew = template if i == 0 else template.copy()
         if i != 0:
@@ -221,9 +287,12 @@ def add_crew(turret, kind):
         crew.location = (x, y, 0.0)
         crew.rotation_euler = (0.0, 0.0, 0.0)
         crew.scale = (1.0, 1.0, 1.0)
+        crew_objs.append(crew)
     for obj in imported:  # drop the imported root empty, keep the soldier mesh
         if obj.type != 'MESH':
             bpy.data.objects.remove(obj, do_unlink=True)
+    # Positions in CREW_POS are hand-placed inside the ring; no automatic push
+    # (the gun's bounding box covers most of the ring, so a box test is too crude).
 
 
 def _crate_stack(root, wood, lid, x, y, z_rot):
@@ -298,19 +367,43 @@ def _scene_extent():
     return (maxs - mins) if found else Vector((0.0, 0.0, 0.0))
 
 
-def _shrink_textures(max_side):
-    """Downscale any image whose longest side is over max_side, keeping aspect.
+def _crew_image_names():
+    """Names of the images used by materials on objects whose name contains
+    'crew_' (the crew soldiers). Their textures are kept sharper than the rest."""
+    names = set()
+    for obj in bpy.data.objects:
+        if 'crew_' not in obj.name:
+            continue
+        for slot in obj.material_slots:
+            material = slot.material
+            node_tree = material.node_tree if material is not None else None
+            if node_tree is None:
+                continue
+            for node in node_tree.nodes:
+                if node.type == 'TEX_IMAGE' and node.image is not None:
+                    names.add(node.image.name)
+    return names
 
-    Images imported from a .glb carry their packed original pixels, so the
-    scaled copy must be re-packed or the exporter would still write the big one.
-    Same approach as import_external._shrink_images.
+
+def _shrink_textures(max_side):
+    """Downscale any image whose longest side is over its cap, keeping aspect.
+
+    Crew textures (images whose name contains a crew image name, detected from
+    the crew_* objects) are capped at CREW_MAX_TEXTURE (1024) instead of
+    max_side so the soldier detail survives; every other image is capped at
+    max_side. Images imported from a .glb carry their packed original pixels, so
+    the scaled copy must be re-packed or the exporter would still write the big
+    one. Same approach as import_external._shrink_images.
     """
+    crew_names = _crew_image_names()
     for image in bpy.data.images:
+        is_crew = any(cn in image.name for cn in crew_names)
+        cap = CREW_MAX_TEXTURE if is_crew else max_side
         width, height = image.size
         longest = max(width, height)
-        if longest <= max_side:
+        if longest <= cap:
             continue
-        factor = max_side / longest
+        factor = cap / longest
         try:
             image.scale(max(1, round(width * factor)),
                         max(1, round(height * factor)))

@@ -47,8 +47,8 @@ describe('buildWave', () => {
     expect(wave.number).toBe(1);
     expect(wave.groups).toHaveLength(1);
     expect(wave.groups[0].kind).toBe('infantry');
-    expect(wave.groups[0].count).toBe(8); // 6 + 2*1
-    expect(wave.groups[0].interval).toBe(1.0);
+    expect(wave.groups[0].count).toBe(4); // 3 + 1
+    expect(wave.groups[0].interval).toBe(1.4);
     expect(wave.groups[0].delay).toBe(0);
     expect(waveEnemyKinds(wave)).toEqual(new Set<EnemyKind>(['infantry']));
   });
@@ -56,9 +56,9 @@ describe('buildWave', () => {
   it('keeps infantry and older tiers with their formulas in later waves', () => {
     const wave = buildWave(10);
     const byKind = new Map(wave.groups.map((g) => [g.kind, g]));
-    expect(byKind.get('infantry')?.count).toBe(6 + 2 * 10);
-    expect(byKind.get('motorcycle')?.count).toBe(10);
-    expect(byKind.get('halftrack')?.count).toBe(10 - 3);
+    expect(byKind.get('infantry')?.count).toBe(3 + 10);
+    expect(byKind.get('motorcycle')?.count).toBe(Math.ceil(10 / 2));
+    expect(byKind.get('halftrack')?.count).toBe(Math.ceil((10 - 3) / 2));
     expect(waveEnemyKinds(wave).has('mediumTank')).toBe(false);
   });
 
@@ -66,7 +66,7 @@ describe('buildWave', () => {
     const wave = buildWave(3);
     const moto = wave.groups.find((g) => g.kind === 'motorcycle');
     expect(moto).toBeDefined();
-    expect(moto?.count).toBe(3);
+    expect(moto?.count).toBe(Math.ceil(3 / 2));
     expect(moto?.delay).toBe(4);
   });
 
@@ -83,8 +83,8 @@ describe('buildWave', () => {
 
   it('grows the hp multiplier with the wave number', () => {
     expect(buildWave(1).hpMultiplier).toBe(1);
-    expect(buildWave(2).hpMultiplier).toBeCloseTo(1.08);
-    expect(buildWave(11).hpMultiplier).toBeCloseTo(1 + 0.08 * 10);
+    expect(buildWave(2).hpMultiplier).toBeCloseTo(1.1);
+    expect(buildWave(11).hpMultiplier).toBeCloseTo(1 + 0.1 * 10);
     for (let n = 2; n <= 25; n++) {
       expect(buildWave(n).hpMultiplier).toBeGreaterThan(buildWave(n - 1).hpMultiplier);
     }
@@ -92,6 +92,49 @@ describe('buildWave', () => {
 
   it('rejects wave numbers below 1', () => {
     expect(() => buildWave(0)).toThrow(RangeError);
+  });
+
+  it('spawns at most 60% of the old unit count on waves 1, 5, 10, 15, 20', () => {
+    // Old tier formulas, computed inline so the intent stays verifiable.
+    const oldCount = (kind: EnemyKind, n: number): number => {
+      switch (kind) {
+        case 'infantry':
+          return 6 + 2 * n;
+        case 'motorcycle':
+          return n;
+        case 'halftrack':
+          return n - 3;
+        case 'artillery':
+          return n - 5;
+        case 'lightTank':
+          return n - 7;
+        case 'mediumTank':
+          return n - 9;
+        case 'tiger':
+          return n - 11;
+        case 'kingTiger':
+          return n - 13;
+        case 'maus':
+          return 1 + Math.floor((n - 17) / 2);
+      }
+    };
+    for (const n of [1, 5, 10, 15, 20]) {
+      const wave = buildWave(n);
+      const total = wave.groups.reduce((sum, g) => sum + g.count, 0);
+      let oldTotal = 0;
+      for (const [kind, firstWave] of Object.entries(FIRST_WAVE) as Array<[EnemyKind, number]>) {
+        if (n >= firstWave) oldTotal += oldCount(kind, n);
+      }
+      expect(total).toBeLessThanOrEqual(0.6 * oldTotal);
+    }
+  });
+
+  it('every active tier group has at least one unit', () => {
+    for (let n = 1; n <= 20; n++) {
+      for (const group of buildWave(n).groups) {
+        expect(group.count).toBeGreaterThanOrEqual(1);
+      }
+    }
   });
 });
 

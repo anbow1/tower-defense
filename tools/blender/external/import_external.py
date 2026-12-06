@@ -21,6 +21,7 @@ import math
 import os
 import sys
 import traceback
+from array import array
 
 import bpy
 from mathutils import Matrix, Vector
@@ -284,6 +285,94 @@ def _shrink_images(max_side):
             pass  # e.g. generated image; the exporter still uses the pixels
 
 
+def _images_reachable(socket):
+    """Every image texture whose output reaches `socket`, followed backwards
+    through any number of intermediate nodes. De-duplicated, encounter order."""
+    images = []
+    seen = set()
+    stack = [socket]
+    visited = set()
+    while stack:
+        current = stack.pop()
+        if id(current) in visited:
+            continue
+        visited.add(id(current))
+        for link in current.links:
+            src = link.from_node
+            if src.type == 'TEX_IMAGE' and src.image is not None:
+                if src.image.name not in seen:
+                    seen.add(src.image.name)
+                    images.append(src.image)
+            for inp in src.inputs:
+                stack.append(inp)
+    return images
+
+
+def _brighten_image(image, factor):
+    """Multiply the RGB of every pixel by `factor`, clamp to 1, leave alpha
+    alone. Uses foreach_get/foreach_set on a flat array (no numpy, no slow
+    list() copy), then re-packs so the exporter writes the brightened pixels."""
+    count = len(image.pixels)
+    if count <= 0:
+        return
+    width, height = image.size
+    stride = count // (width * height) if width and height else 4
+    channels = min(3, stride)
+    buf = array('f', [0.0]) * count
+    image.pixels.foreach_get(buf)
+    for i in range(0, count, stride):
+        for c in range(channels):
+            value = buf[i + c] * factor
+            buf[i + c] = value if value < 1.0 else 1.0
+    image.pixels.foreach_set(buf)
+    image.update()
+    try:
+        image.pack()
+    except RuntimeError:
+        pass  # generated image; the exporter still uses the in-memory pixels
+
+
+def _brighten_base_colors(meshes, factor):
+    """Brighten every base-color texture used by `meshes` by `factor`.
+
+    For each Principled BSDF node the images feeding its Base Color input
+    (followed through intermediate nodes) get their pixels multiplied; when the
+    input has no image its default_value RGB is multiplied instead. Shared
+    images are brightened once. Prints one line per brightened image."""
+    done = set()
+    defaults = 0
+    for obj in meshes:
+        for slot in obj.material_slots:
+            material = slot.material
+            node_tree = material.node_tree if material is not None else None
+            if node_tree is None:
+                continue
+            for node in node_tree.nodes:
+                if node.type != 'BSDF_PRINCIPLED':
+                    continue
+                base = node.inputs.get('Base Color')
+                if base is None:
+                    continue
+                images = _images_reachable(base)
+                for image in images:
+                    if image.name in done:
+                        continue
+                    done.add(image.name)
+                    _brighten_image(image, factor)
+                    print(f'brightened {image.name} x{factor:g}')
+                if not images and not base.links:
+                    color = base.default_value
+                    base.default_value = (
+                        min(color[0] * factor, 1.0),
+                        min(color[1] * factor, 1.0),
+                        min(color[2] * factor, 1.0),
+                        color[3],
+                    )
+                    defaults += 1
+    if defaults:
+        print(f'brightened {defaults} base color default value(s) x{factor:g}')
+
+
 def _assemble(body, turret, barrel, out_name):
     """Create the root empty and parent the parts to it; return the root."""
     root = empty(out_name)
@@ -375,6 +464,9 @@ def process(key, cfg):
     _apply_transforms(parts)
     tris_before, tris_after = _decimate(parts, cfg.get('maxTris') or 0)
     _shrink_images(max_texture)
+    brighten = cfg.get('brighten')
+    if brighten:
+        _brighten_base_colors(parts, float(brighten))
     out_name = cfg.get('out') or key
     _assemble(body, turret, barrel, out_name)
     _export_glb(out_name, cfg.get('outDir') or 'public/models', parts,

@@ -115,29 +115,86 @@ describe('scatterTrees', () => {
 });
 
 describe('createTrees', () => {
-  it('returns a vegetation-trees group with 3 InstancedMeshes summing to the scatter', () => {
+  /** Every InstancedMesh under the group, whatever chunk nesting. */
+  function allMeshes(group: THREE.Group): THREE.InstancedMesh[] {
+    const out: THREE.InstancedMesh[] = [];
+    group.traverse((child) => {
+      if (child instanceof THREE.InstancedMesh) out.push(child);
+    });
+    return out;
+  }
+
+  it('returns a vegetation-trees group whose chunks sum to the scatter', () => {
     const terrain = new Terrain(DEFAULT_MAP);
     const placements = scatterTrees(terrain);
     const group = createTrees(terrain);
     expect(group).toBeInstanceOf(THREE.Group);
     expect(group.name).toBe('vegetation-trees');
-    const meshes = group.children.filter(
-      (child): child is THREE.InstancedMesh => child instanceof THREE.InstancedMesh,
-    );
-    expect(meshes).toHaveLength(3);
-    expect(meshes.map((m) => m.name).sort()).toEqual(['broadleaves', 'bushes', 'pines']);
+    const meshes = allMeshes(group);
+    expect(meshes.length).toBeGreaterThan(0);
+    for (const mesh of meshes) {
+      expect(mesh.frustumCulled).toBe(true);
+      expect(mesh.receiveShadow).toBe(true);
+    }
     const total = meshes.reduce((sum, mesh) => sum + mesh.count, 0);
     expect(total).toBe(placements.length);
   });
 
-  it('makes trees cast shadows and bushes not', () => {
+  it('splits trees into shadow-casting near and non-casting far chunks; bushes never cast', () => {
     const group = createTrees(new Terrain(DEFAULT_MAP));
-    const byName = new Map(group.children.map((child) => [child.name, child]));
-    expect((byName.get('pines') as THREE.InstancedMesh).castShadow).toBe(true);
-    expect((byName.get('broadleaves') as THREE.InstancedMesh).castShadow).toBe(true);
-    expect((byName.get('bushes') as THREE.InstancedMesh).castShadow).toBe(false);
-    for (const mesh of group.children) {
-      expect((mesh as THREE.InstancedMesh).receiveShadow).toBe(true);
+    const chunkGroups = new Map(group.children.map((c) => [c.name, c]));
+    // Near tree chunks cast shadows; they exist because the forest band
+    // starts 1.5 units outside the play area, inside the 4-unit margin.
+    for (const name of ['pines-near', 'broadleaves-near']) {
+      const g = chunkGroups.get(name);
+      expect(g, `${name} group missing`).toBeDefined();
+      for (const child of g!.children) {
+        expect((child as THREE.InstancedMesh).castShadow).toBe(true);
+      }
     }
+    // Far tree chunks never cast.
+    for (const name of ['pines-far', 'broadleaves-far']) {
+      const g = chunkGroups.get(name);
+      if (!g) continue;
+      for (const child of g.children) {
+        expect((child as THREE.InstancedMesh).castShadow).toBe(false);
+      }
+    }
+    // Bushes are a single no-shadow group.
+    const bushes = chunkGroups.get('bushes');
+    expect(bushes).toBeDefined();
+    for (const child of bushes!.children) {
+      expect((child as THREE.InstancedMesh).castShadow).toBe(false);
+    }
+  });
+
+  it('skips placements more than 14 units outside the play area', () => {
+    const terrain = new Terrain(DEFAULT_MAP);
+    const placements = scatterTrees(terrain);
+    for (const placement of placements) {
+      const e = placement.matrix.elements;
+      const dx = Math.max(0, Math.abs(e[12]) - terrain.halfW);
+      const dz = Math.max(0, Math.abs(e[14]) - terrain.halfH);
+      expect(Math.hypot(dx, dz)).toBeLessThanOrEqual(14 + 1e-6);
+    }
+  });
+});
+
+describe('triangle budgets', () => {
+  function triCount(geometry: THREE.BufferGeometry): number {
+    const position = geometry.getAttribute('position');
+    return position.count / 3;
+  }
+
+  it('broadleaf is 250 triangles or fewer', () => {
+    expect(triCount(createBroadleafGeometry())).toBeLessThanOrEqual(250);
+  });
+
+  it('pine is 120 triangles or fewer', () => {
+    expect(triCount(createPineGeometry())).toBeLessThanOrEqual(120);
+  });
+
+  it('bush is 120 triangles or fewer', () => {
+    expect(triCount(createBushGeometry())).toBeLessThanOrEqual(120);
   });
 });

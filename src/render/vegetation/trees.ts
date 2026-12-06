@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Terrain } from '../terrain';
 import { windUniforms } from './grass';
+import { chunkInstances } from './chunks';
 
 /**
  * Procedural trees and bushes for the terrain margins: three seeded geometry
@@ -110,11 +111,13 @@ export function createPineGeometry(seed = 1): THREE.BufferGeometry {
   for (let i = 0; i < PINE_LAYER_RADII.length; i++) {
     const centerY = PINE_FIRST_LAYER_Y + i * PINE_LAYER_STEP;
     const apexY = centerY + PINE_LAYER_HEIGHTS[i] / 2;
+    // One height segment and 8 radial segments keep each layer at 16
+    // triangles; the displacement below still breaks up the silhouette.
     const cone = new THREE.ConeGeometry(
       PINE_LAYER_RADII[i],
       PINE_LAYER_HEIGHTS[i],
-      9,
-      2,
+      8,
+      1,
     ).toNonIndexed();
     cone.translate(0, centerY, 0);
     displaceVertices(cone, rand, 0.07, (x, y) => y >= apexY - 1e-4);
@@ -163,7 +166,8 @@ export function createBroadleafGeometry(seed = 2): THREE.BufferGeometry {
 
   for (let i = 0; i < BROADLEAF_BLOB_COUNT; i++) {
     const radius = 0.35 + rand() * 0.2;
-    const blob = new THREE.IcosahedronGeometry(radius, 1).toNonIndexed();
+    // Detail 0 keeps each blob at 20 triangles (~208 per tree in total).
+    const blob = new THREE.IcosahedronGeometry(radius, 0).toNonIndexed();
     if (i === 0) {
       blob.translate(0, 1.95, 0);
     } else {
@@ -205,7 +209,8 @@ export function createBushGeometry(seed = 3): THREE.BufferGeometry {
 
   for (let i = 0; i < BUSH_BLOB_COUNT; i++) {
     const radius = 0.22 + rand() * 0.1;
-    const blob = new THREE.IcosahedronGeometry(radius, 1).toNonIndexed();
+    // Detail 0 keeps each blob at 20 triangles (60 per bush in total).
+    const blob = new THREE.IcosahedronGeometry(radius, 0).toNonIndexed();
     const angle = rand() * Math.PI * 2;
     const r = 0.2 * Math.sqrt(rand());
     blob.translate(Math.cos(angle) * r, 0.15 + rand() * 0.1, Math.sin(angle) * r);
@@ -267,6 +272,11 @@ const UP = new THREE.Vector3(0, 1, 0);
 const FOREST_MARGIN = 45;
 const FOREST_TRIES = 6000;
 const BUSH_TRIES = 900;
+/**
+ * Placements further than this outside the play area are background only and
+ * are skipped entirely, so distant geometry never reaches the GPU.
+ */
+const MAX_OUTSIDE = 14;
 
 /**
  * A circle no vegetation may grow in: centre (x, z) plus radius r, kept clear
@@ -330,8 +340,9 @@ export function scatterTrees(
     if (isExcluded(x, z, exclusions)) continue;
     const out = outsideAmount(x, z, terrain.halfW, terrain.halfH);
     if (out < 1.5) continue;
+    if (out > MAX_OUTSIDE) continue;
     // Keep the road valley open: the corridor widens with distance out.
-    if (terrain.distanceToRoad(x, z) < 3 + out * 0.5) continue;
+    if (terrain.distanceToRoad(x, z) < 4.2 + out * 0.7) continue;
     if (terrain.normalAt(x, z)[1] < 0.75) continue;
     // Density grows from 25% near the play area to 85% deep in the forest.
     if (rand() >= 0.25 + 0.6 * smoothstep(2, 15, out)) continue;
@@ -344,10 +355,11 @@ export function scatterTrees(
     const x = minX + rand() * spanX;
     const z = minZ + rand() * spanZ;
     if (isExcluded(x, z, exclusions)) continue;
-    if (terrain.distanceToRoad(x, z) < 2.9) continue;
+    if (terrain.distanceToRoad(x, z) < 4.06) continue;
     if (terrain.normalAt(x, z)[1] < 0.8) continue;
     // Outside the play area bushes are always fine; inside, keep them sparse.
     const out = outsideAmount(x, z, terrain.halfW, terrain.halfH);
+    if (out > MAX_OUTSIDE) continue;
     if (rand() >= (out > 0 ? 1 : 0.25)) continue;
     const s = 0.7 + rand() * 0.6;
     placements.push(makePlacement(terrain, 'bush', x, z, s, rand));
@@ -357,9 +369,17 @@ export function scatterTrees(
 }
 
 /**
- * Instanced vegetation group ('vegetation-trees') with one InstancedMesh per
- * kind ('pines', 'broadleaves', 'bushes') sharing the foliage material.
- * Trees cast shadows; bushes do not. All receive shadows.
+ * Distance outside the play area (plus this margin) at which a tree may
+ * still cast a shadow. Everything further out uses castShadow = false.
+ */
+const SHADOW_MARGIN = 4;
+
+/**
+ * Chunked vegetation group ('vegetation-trees'). Each kind is split into a
+ * near group (within the play area plus SHADOW_MARGIN, shadow casters for
+ * trees) and a far group (no shadows), then chunked into InstancedMeshes so
+ * off-screen chunks are frustum culled. All chunks share the foliage
+ * material and receive shadows.
  */
 export function createTrees(
   terrain: Terrain,
@@ -373,34 +393,55 @@ export function createTrees(
     broadleaf: createBroadleafGeometry(),
     bush: createBushGeometry(),
   };
-  const matrices: Record<TreeKind, THREE.Matrix4[]> = {
-    pine: [],
-    broadleaf: [],
-    bush: [],
-  };
-  for (const placement of placements) {
-    matrices[placement.kind].push(placement.matrix);
-  }
 
   const group = new THREE.Group();
   group.name = 'vegetation-trees';
-  const specs: Array<{ name: string; kind: TreeKind; castShadow: boolean }> = [
-    { name: 'pines', kind: 'pine', castShadow: true },
-    { name: 'broadleaves', kind: 'broadleaf', castShadow: true },
-    { name: 'bushes', kind: 'bush', castShadow: false },
+
+  const addChunks = (
+    kind: TreeKind,
+    name: string,
+    matrices: THREE.Matrix4[],
+    castShadow: boolean,
+  ): void => {
+    if (matrices.length === 0) return;
+    const chunks = chunkInstances(geometries[kind], material, matrices, 16, name);
+    for (const child of chunks.children) {
+      child.castShadow = castShadow;
+      child.receiveShadow = true;
+    }
+    group.add(chunks);
+  };
+
+  // Bucket every placement by kind and near/far (shadow-casting or not).
+  const buckets = new Map<string, THREE.Matrix4[]>();
+  const put = (key: string, matrix: THREE.Matrix4): void => {
+    const list = buckets.get(key);
+    if (list) list.push(matrix);
+    else buckets.set(key, [matrix]);
+  };
+  for (const placement of placements) {
+    const e = placement.matrix.elements;
+    const out = outsideAmount(e[12], e[14], terrain.halfW, terrain.halfH);
+    const band = out <= SHADOW_MARGIN ? 'near' : 'far';
+    put(`${placement.kind}:${band}`, placement.matrix);
+  }
+
+  const specs: Array<{ kind: TreeKind; base: string; castShadow: boolean }> = [
+    { kind: 'pine', base: 'pines', castShadow: true },
+    { kind: 'broadleaf', base: 'broadleaves', castShadow: true },
+    { kind: 'bush', base: 'bushes', castShadow: false },
   ];
   for (const spec of specs) {
-    const list = matrices[spec.kind];
-    const mesh = new THREE.InstancedMesh(geometries[spec.kind], material, list.length);
-    for (let i = 0; i < list.length; i++) {
-      mesh.setMatrixAt(i, list[i]);
+    const near = buckets.get(`${spec.kind}:near`) ?? [];
+    const far = buckets.get(`${spec.kind}:far`) ?? [];
+    // Bushes never cast shadows, so they get a single no-shadow group.
+    if (spec.kind === 'bush') {
+      addChunks(spec.kind, spec.base, [...near, ...far], false);
+      continue;
     }
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.name = spec.name;
-    mesh.castShadow = spec.castShadow;
-    mesh.receiveShadow = true;
-    mesh.frustumCulled = false;
-    group.add(mesh);
+    addChunks(spec.kind, `${spec.base}-near`, near, spec.castShadow);
+    addChunks(spec.kind, `${spec.base}-far`, far, false);
   }
+
   return group;
 }

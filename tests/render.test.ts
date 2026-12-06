@@ -38,8 +38,9 @@ describe('coords', () => {
   it('headingAt follows the path direction', () => {
     // Distance 1 is on the first segment, moving +x.
     expect(headingAt(DEFAULT_MAP, 1)).toBeCloseTo(0);
-    // Distance 7 is on the second segment, moving +y (which is +z in world).
-    expect(headingAt(DEFAULT_MAP, 7)).toBeCloseTo(-Math.PI / 2);
+    // Distance 9 is on the vertical run after the first bend, moving +y
+    // (which is +z in world).
+    expect(headingAt(DEFAULT_MAP, 9)).toBeCloseTo(-Math.PI / 2);
   });
 });
 
@@ -50,15 +51,15 @@ describe('diffIds', () => {
 });
 
 describe('laneOffset', () => {
-  it('returns only -0.6, 0 or 0.6, deterministically per id', () => {
+  it('returns only -0.9, 0 or 0.9, deterministically per id', () => {
     for (const id of [0, 1, 2, 3, 7, 42, -1, -5, 100, 999]) {
       const off = laneOffset(id);
-      expect([-0.6, 0, 0.6]).toContain(off);
+      expect([-0.9, 0, 0.9]).toContain(off);
       expect(laneOffset(id)).toBe(off);
     }
-    expect(laneOffset(0)).toBe(-0.6);
+    expect(laneOffset(0)).toBe(-0.9);
     expect(laneOffset(1)).toBe(0);
-    expect(laneOffset(2)).toBeCloseTo(0.6);
+    expect(laneOffset(2)).toBeCloseTo(0.9);
   });
 });
 
@@ -114,7 +115,7 @@ describe('World', () => {
     const scene = new THREE.Scene();
     const game = new Game();
     const world = new World(scene, game);
-    const tower = game.buildTower('mg', 5, 5);
+    const tower = game.buildTower('mg', 4, 6);
     expect(tower).not.toBeNull();
     world.sync();
     const group = scene.children.find((c) => c.name === 'mg') as THREE.Group;

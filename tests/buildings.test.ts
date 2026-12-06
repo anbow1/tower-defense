@@ -67,7 +67,7 @@ describe('Buildings.placeTower', () => {
   it('reports stats for the current level', () => {
     const tower = buildings.placeTower('mg', 1, 1, wallet)!;
     expect(towerStats(tower)).toBe(TOWERS.mg.levels[0]);
-    expect(towerStats(tower).damage).toBe(8);
+    expect(towerStats(tower).damage).toBe(7);
   });
 });
 

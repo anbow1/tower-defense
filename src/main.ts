@@ -7,6 +7,7 @@ import { CameraRig } from './render/cameraRig';
 import { CameraControls } from './render/cameraControls';
 import { BuildPreview } from './render/buildPreview';
 import { Effects } from './render/effects';
+import { FrameGovernor } from './render/frameGovernor';
 import { windUniforms } from './render/vegetation/grass';
 import { BuildController } from './ui/buildController';
 import { Hud } from './ui/hud';
@@ -20,11 +21,15 @@ if (!canvasEl) {
 // Non-null alias so the narrowing also holds inside start() and its closures.
 const canvas: HTMLCanvasElement = canvasEl;
 
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  powerPreference: 'high-performance',
+});
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.1;
 
@@ -153,10 +158,21 @@ async function start(): Promise<void> {
   // Exposed for debugging in the browser console.
   (window as unknown as { game: Game }).game = game;
 
+  // Adaptive resolution: the governor steps the render scale down on slow
+  // frames and back up after sustained fast ones. Base pixel ratio is capped
+  // at 1.5, scaled by the governor's current step.
+  const governor = new FrameGovernor();
+  const basePixelRatio = Math.min(window.devicePixelRatio, 1.5);
+  const applyScale = (scale: number): void => {
+    renderer.setPixelRatio(basePixelRatio * scale);
+    effects.setViewportHeight(window.innerHeight * renderer.getPixelRatio());
+  };
+
   let last = performance.now();
   function animate(now: number): void {
     requestAnimationFrame(animate);
-    const dt = Math.min((now - last) / 1000, MAX_STEP);
+    const frameMs = now - last;
+    const dt = Math.min(frameMs / 1000, MAX_STEP);
     last = now;
     const events = game.update(dt);
     // Remember this frame's deaths before syncing, so killed enemies play
@@ -180,6 +196,8 @@ async function start(): Promise<void> {
     preview.showSelection(controller.selectedTower(), game.map);
     windUniforms.uTime.value = now / 1000;
     renderer.render(scene, camera);
+    const scale = governor.sample(frameMs);
+    if (scale !== null) applyScale(scale);
   }
   requestAnimationFrame(animate);
 }

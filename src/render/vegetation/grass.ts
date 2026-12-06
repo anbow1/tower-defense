@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Terrain } from '../terrain';
+import { chunkInstances } from './chunks';
 
 /**
  * Shared wind uniform. Every vegetation material references this same
@@ -169,7 +170,7 @@ transformed.z += aBend * aBend * 0.04 * cos(uTime * 1.8 + worldPhase);`,
 }
 
 export interface GrassOptions {
-  /** Number of clumps to place. Default 45000. */
+  /** Number of clumps to place. Default 24000. */
   count?: number;
   /** Extra area (world units) around the play area on every side. Default 22. */
   margin?: number;
@@ -186,7 +187,7 @@ export function scatterGrass(
   terrain: Terrain,
   opts: GrassOptions = {},
 ): THREE.Matrix4[] {
-  const count = opts.count ?? 45000;
+  const count = opts.count ?? 24000;
   const margin = opts.margin ?? 22;
   const rand = makeRandom(opts.seed ?? 99);
 
@@ -209,35 +210,35 @@ export function scatterGrass(
   ) {
     const x = minX + rand() * (maxX - minX);
     const z = minZ + rand() * (maxZ - minZ);
-    if (terrain.distanceToRoad(x, z) < 1.9) continue;
+    if (terrain.distanceToRoad(x, z) < 2.65) continue;
     if (terrain.normalAt(x, z)[1] < 0.8) continue;
 
     position.set(x, terrain.heightAt(x, z) - 0.02, z);
     quaternion.setFromAxisAngle(up, rand() * Math.PI * 2);
-    const s = 0.7 + rand() * 0.7;
+    const s = 0.9 + rand() * 0.7;
     scale.set(s, s, s);
     matrices.push(new THREE.Matrix4().compose(position, quaternion, scale));
   }
   return matrices;
 }
 
-/** Instanced grass field for the terrain, ready to add to a scene. */
+/**
+ * Chunked grass field for the terrain, ready to add to a scene. One
+ * InstancedMesh per 12-unit chunk so off-screen chunks are frustum culled;
+ * every chunk shares the wind-swayed material and the same shadow flags.
+ */
 export function createGrass(
   terrain: Terrain,
   opts: GrassOptions = {},
-): THREE.InstancedMesh {
+): THREE.Group {
   const geometry = createGrassClumpGeometry();
   const material = createGrassMaterial();
   const matrices = scatterGrass(terrain, opts);
 
-  const mesh = new THREE.InstancedMesh(geometry, material, matrices.length);
-  for (let i = 0; i < matrices.length; i++) {
-    mesh.setMatrixAt(i, matrices[i]);
+  const group = chunkInstances(geometry, material, matrices, 12, 'grass');
+  for (const child of group.children) {
+    child.castShadow = false;
+    child.receiveShadow = true;
   }
-  mesh.castShadow = false;
-  mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
-  mesh.name = 'grass';
-  mesh.instanceMatrix.needsUpdate = true;
-  return mesh;
+  return group;
 }

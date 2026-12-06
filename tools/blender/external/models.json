@@ -121,6 +121,7 @@
     "length": 1.15,
     "yaw": -90,
     "maxTris": 8000,
+    "brighten": 1.8,
     "outDir": "tools/blender/external/build",
     "credit": "[152mm M-10 Howitzer](https://sketchfab.com/3d-models/152mm-m-10-howitzer-ec7f938f86644e68adbe3e586b92843b) by Muhamad Mirza Arrafi, CC BY 4.0"
   },
@@ -128,7 +129,7 @@
     "file": "downloads/sandbags.glb",
     "length": 0.6,
     "yaw": 0,
-    "maxTris": 3000,
+    "maxTris": 1400,
     "outDir": "tools/blender/external/build",
     "credit": "[Sandbags](https://sketchfab.com/3d-models/sandbags-17f28fa711a44f5694a5bcf3a9d96899) by VyrianStudios, CC BY 4.0"
   },
@@ -136,8 +137,9 @@
     "file": "downloads/soldier_crouched_alert_anim.glb",
     "height": 0.72,
     "yaw": 90,
-    "maxTris": 2500,
-    "maxTexture": 512,
+    "maxTris": 6000,
+    "maxTexture": 1024,
+    "brighten": 1.7,
     "exclude": [
       "ak74ux",
       "Cube",

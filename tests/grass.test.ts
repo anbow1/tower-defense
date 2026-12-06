@@ -50,12 +50,26 @@ describe('scatterGrass', () => {
 });
 
 describe('createGrass', () => {
-  it('builds an InstancedMesh named grass with one instance per scattered matrix', () => {
+  it('builds a chunked group named grass with one instance per scattered matrix', () => {
     const terrain = new Terrain(DEFAULT_MAP);
     const matrices = scatterGrass(terrain, { count: 500 });
-    const mesh = createGrass(terrain, { count: 500 });
-    expect(mesh).toBeInstanceOf(THREE.InstancedMesh);
-    expect(mesh.count).toBe(matrices.length);
-    expect(mesh.name).toBe('grass');
+    const group = createGrass(terrain, { count: 500 });
+    expect(group).toBeInstanceOf(THREE.Group);
+    expect(group.name).toBe('grass');
+    let total = 0;
+    for (const child of group.children) {
+      expect(child).toBeInstanceOf(THREE.InstancedMesh);
+      const mesh = child as THREE.InstancedMesh;
+      expect(mesh.frustumCulled).toBe(true);
+      expect(mesh.castShadow).toBe(false);
+      expect(mesh.receiveShadow).toBe(true);
+      total += mesh.count;
+    }
+    expect(total).toBe(matrices.length);
+  });
+
+  it('splits clumps across more than one chunk on the default map', () => {
+    const group = createGrass(new Terrain(DEFAULT_MAP), { count: 5000 });
+    expect(group.children.length).toBeGreaterThan(1);
   });
 });

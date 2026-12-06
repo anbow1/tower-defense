@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { DEFAULT_MAP, pathLength } from '../src/logic/map';
+import { DEFAULT_MAP, distanceToRoute, pathLength } from '../src/logic/map';
 import { createEnemy, moveEnemy, enemyPosition } from '../src/logic/enemy';
 import { ENEMIES } from '../src/logic/data';
 
@@ -64,10 +64,17 @@ describe('moveEnemy', () => {
 });
 
 describe('enemyPosition', () => {
-  it('follows the path', () => {
+  it('follows the rounded route', () => {
     const e = createEnemy(1, 'infantry');
     expect(enemyPosition(e, DEFAULT_MAP)).toEqual({ x: 0, y: 3 });
+    e.distance = 3;
+    expect(enemyPosition(e, DEFAULT_MAP)).toEqual({ x: 3, y: 3 });
+    // Past the cut corner the enemy is already on the bend, and always exactly
+    // on the walked route rather than the old sharp polyline.
     e.distance = 7;
-    expect(enemyPosition(e, DEFAULT_MAP)).toEqual({ x: 6, y: 4 });
+    const p = enemyPosition(e, DEFAULT_MAP);
+    expect(distanceToRoute(DEFAULT_MAP, p.x, p.y)).toBeLessThan(1e-9);
+    expect(p.x).toBeGreaterThan(4);
+    expect(p.y).toBeGreaterThan(3);
   });
 });
