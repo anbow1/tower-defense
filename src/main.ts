@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { Game, MAX_STEP } from './logic/game';
 import { World } from './render/world';
 import { TILE } from './render/coords';
+import { CameraRig } from './render/cameraRig';
+import { CameraControls } from './render/cameraControls';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#game');
 if (!canvas) {
@@ -46,9 +48,14 @@ const camera = new THREE.PerspectiveCamera(
   0.1,
   500,
 );
-// Fixed for now; camera controls come in a later task.
-camera.position.set(0, 30, 28);
-camera.lookAt(0, 0, 0);
+
+const rig = new CameraRig({
+  minX: (-game.map.width * TILE) / 2,
+  maxX: (game.map.width * TILE) / 2,
+  minZ: (-game.map.height * TILE) / 2,
+  maxZ: (game.map.height * TILE) / 2,
+});
+const controls = new CameraControls(rig, renderer.domElement);
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -73,6 +80,8 @@ function animate(now: number): void {
   const dt = Math.min((now - last) / 1000, MAX_STEP);
   last = now;
   game.update(dt);
+  controls.update(dt);
+  rig.apply(camera);
   world.sync();
   renderer.render(scene, camera);
 }
