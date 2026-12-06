@@ -3,10 +3,18 @@
  *
  * Keeps one second of frame times and, once per second, looks at the 70th
  * percentile frame cost. Slow frames (p70 above `slowMs`) step the render
- * scale down; three consecutive fast seconds (p70 below `fastMs`) step it
- * back up. It returns the new scale only on a step, otherwise null, so the
- * caller can skip work when nothing changed.
+ * scale down; eight consecutive fast seconds (p70 below `fastMs`) step it
+ * back up. Every step calls renderer.setPixelRatio, which flashes the canvas,
+ * so the governor is careful about ping-pong: a step down within 15 seconds
+ * (of collected frame time) after a step up locks stepping up for good and
+ * the governor settles on the lower scale. It returns the new scale only on
+ * a step, otherwise null, so the caller can skip work when nothing changed.
  */
+/** Consecutive fast seconds (of collected frame time) before a step up. */
+const FAST_STREAK_SECONDS = 8;
+/** Collected frame seconds after which a step down means "stop stepping up". */
+const UP_SETTLE_SECONDS = 15;
+
 export class FrameGovernor {
   /** Render scales, best (1) first. */
   private readonly steps: number[];
@@ -18,6 +26,10 @@ export class FrameGovernor {
   private windowMs = 0;
   /** Consecutive one-second windows that were fast enough to step up. */
   private fastStreak = 0;
+  /** Collected frame ms since the last step up; Infinity before the first. */
+  private msSinceUp = Number.POSITIVE_INFINITY;
+  /** True once a step down after a recent step up has locked stepping up. */
+  private upLocked = false;
 
   private readonly slowMs: number;
   private readonly fastMs: number;
@@ -47,6 +59,7 @@ export class FrameGovernor {
     if (frameMs > 250) return null;
     this.window.push(frameMs);
     this.windowMs += frameMs;
+    this.msSinceUp += frameMs;
     if (this.windowMs < 1000) return null;
 
     // One second of frames collected: evaluate and reset the window.
@@ -56,6 +69,9 @@ export class FrameGovernor {
 
     if (p70 > this.slowMs) {
       this.fastStreak = 0;
+      // A step down shortly after a step up means the machine oscillates
+      // around this scale: stop climbing for good and settle lower.
+      if (this.msSinceUp <= UP_SETTLE_SECONDS * 1000) this.upLocked = true;
       if (this.index < this.steps.length - 1) {
         this.index++;
         return this.steps[this.index];
@@ -65,10 +81,11 @@ export class FrameGovernor {
 
     if (p70 < this.fastMs) {
       this.fastStreak++;
-      if (this.fastStreak >= 3) {
+      if (!this.upLocked && this.fastStreak >= FAST_STREAK_SECONDS) {
         this.fastStreak = 0;
         if (this.index > 0) {
           this.index--;
+          this.msSinceUp = 0;
           return this.steps[this.index];
         }
       }

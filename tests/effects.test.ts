@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { EffectPool } from '../src/render/effectPool';
-import { Effects } from '../src/render/effects';
+import { Effects, MAX_FLASH_LIGHTS } from '../src/render/effects';
 import { World } from '../src/render/world';
 import { TILE } from '../src/render/coords';
 import { Game } from '../src/logic/game';
@@ -164,6 +164,58 @@ describe('Effects', () => {
     }
     expect(smokeAlphas.length).toBeGreaterThan(0);
     for (const alpha of smokeAlphas) expect(alpha).toBeCloseTo(0.5, 5);
+  });
+
+  it('keeps a fixed number of flash lights in the scene through explosions', () => {
+    const scene = new THREE.Scene();
+    const game = new Game();
+    const world = new World(scene, game);
+    const tower = game.buildTower('mg', 4, 6);
+    expect(tower).not.toBeNull();
+    world.sync();
+
+    /** Count THREE.Light objects anywhere in the scene graph. */
+    function lightCount(): number {
+      let n = 0;
+      scene.traverse((o) => {
+        if ((o as THREE.Light).isLight) n++;
+      });
+      return n;
+    }
+
+    // All flash lights exist from the start, dimmed.
+    const effects = new Effects(scene, game.map);
+    expect(lightCount()).toBe(MAX_FLASH_LIGHTS);
+
+    // Several explosions that want a light (destroyed towers, heavy shells).
+    const events: GameEvents = {
+      shots: [],
+      kills: [],
+      bazookaShots: [],
+      enemyShots: [],
+      towersDestroyed: [
+        { towerId: tower!.id, towerKind: 'mg', x: 4, y: 6, enemyId: 1 },
+        { towerId: tower!.id, towerKind: 'mg', x: 2, y: 6, enemyId: 2 },
+        { towerId: tower!.id, towerKind: 'mg', x: 6, y: 6, enemyId: 3 },
+      ],
+      wallsDestroyed: [],
+      spawned: [],
+      leaked: [],
+      strikes: [],
+      waveCleared: null,
+    };
+    for (let round = 0; round < 5; round++) {
+      effects.handle(events, world);
+      // The count stays fixed while flashes burn...
+      expect(lightCount()).toBe(MAX_FLASH_LIGHTS);
+      // ...and after their lives run out.
+      for (let i = 0; i < 200; i++) effects.update(0.1);
+      expect(lightCount()).toBe(MAX_FLASH_LIGHTS);
+      // Idle lights are dimmed again, ready to be reused.
+      for (const child of scene.children) {
+        if ((child as THREE.Light).isLight) expect((child as THREE.PointLight).intensity).toBe(0);
+      }
+    }
   });
 
   it('syncBurning spawns smoke over time and stops after the id is removed', () => {

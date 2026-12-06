@@ -21,8 +21,13 @@ import { makeSoftTexture, ParticleSystem } from './particles';
 
 /** Hard cap on simultaneously live effects; the oldest is dropped first. */
 const MAX_EFFECTS = 300;
-/** Most explosion flash lights that may burn at once; they are reused. */
-const MAX_FLASH_LIGHTS = 4;
+/**
+ * Explosion flash lights that live in the scene for the whole game, dimmed
+ * to intensity 0 when idle. Adding or removing lights at runtime would force
+ * every material to recompile its shader (a visible flash), so the count
+ * stays fixed and a light is only "busy" while a flash burns.
+ */
+export const MAX_FLASH_LIGHTS = 4;
 /** Smoke puffs a rocket leaves along its flight path. */
 const ROCKET_TRAIL_PUFFS = 10;
 
@@ -53,6 +58,8 @@ const Z_AXIS = new THREE.Vector3(0, 0, 1);
  */
 interface Effect {
   objects: THREE.Object3D[];
+  /** Objects (lights) that stay in the scene but must be freed when done. */
+  busy?: THREE.PointLight[];
   animate?: (age: number, life: number) => void;
   onExpire?: () => void;
 }
@@ -83,7 +90,10 @@ export class Effects {
   private readonly scene: THREE.Scene;
   private readonly map: GameMap;
   private readonly pool = new EffectPool<Effect>();
+  /** All MAX_FLASH_LIGHTS lights, in the scene from the start, idle at 0. */
   private readonly lightPool: THREE.PointLight[] = [];
+  /** Lights currently held by a live effect. */
+  private readonly busyLights = new Set<THREE.PointLight>();
 
   /** Dark smoke: explosion columns, muzzle smoke, burning wrecks. */
   private readonly smokeSystem: ParticleSystem;
@@ -113,6 +123,13 @@ export class Effects {
       blending: THREE.AdditiveBlending,
     });
     this.scorchTexture = makeSoftTexture(64, 0.6, 7);
+    // Create every flash light up front and add it to the scene once, dark.
+    // The scene's light count never changes, so no material recompiles.
+    for (let i = 0; i < MAX_FLASH_LIGHTS; i++) {
+      const light = new THREE.PointLight(0xffaa33, 0, 14, 2);
+      this.lightPool.push(light);
+      this.scene.add(light);
+    }
   }
 
   /** Enemy kinds whose shots are light (small tracer, no shell smoke). */
@@ -241,7 +258,11 @@ export class Effects {
   // Pool plumbing
   // ---------------------------------------------------------------------------
 
-  /** Remove an effect's objects from the scene (without running onExpire). */
+  /**
+   * Remove an effect's objects from the scene (without running onExpire) and
+   * free any flash lights it held. Lights are never removed from the scene:
+   * the light count must stay constant or every material recompiles.
+   */
   private detach(effect: Effect): void {
     for (const object of effect.objects) {
       this.scene.remove(object);
@@ -251,6 +272,7 @@ export class Effects {
         if (mat && !Array.isArray(mat) && mat.userData.disposable) mat.dispose();
       });
     }
+    for (const light of effect.busy ?? []) this.releaseLight(light);
   }
 
   /** Register an effect, dropping the oldest one if the cap is reached. */
@@ -263,17 +285,39 @@ export class Effects {
     effect.animate?.(0, life);
   }
 
-  /** A free flash light, or null when all four are already burning. */
+  /** A free flash light, or null when all are already burning. */
   private acquireLight(): THREE.PointLight | null {
     for (const light of this.lightPool) {
-      if (!light.parent) return light;
-    }
-    if (this.lightPool.length < MAX_FLASH_LIGHTS) {
-      const light = new THREE.PointLight(0xffaa33, 0, 14, 2);
-      this.lightPool.push(light);
-      return light;
+      if (!this.busyLights.has(light)) return light;
     }
     return null;
+  }
+
+  /**
+   * Run an effect whose only job is fading a flash light. The light stays in
+   * the scene the whole time; when the effect ends it is dimmed to 0 and
+   * marked free. The effect carries the light in `busy` so a drop by the
+   * MAX_EFFECTS cap releases it even though onExpire does not run.
+   */
+  private addLightFlash(light: THREE.PointLight, peakIntensity: number, life: number): void {
+    this.busyLights.add(light);
+    light.intensity = peakIntensity;
+    this.add(
+      {
+        objects: [],
+        busy: [light],
+        animate: (age, l) => {
+          light.intensity = Math.max(0, peakIntensity * (1 - age / l));
+        },
+      },
+      life,
+    );
+  }
+
+  /** Dim a flash light back to nothing and free it for the next effect. */
+  private releaseLight(light: THREE.PointLight): void {
+    light.intensity = 0;
+    this.busyLights.delete(light);
   }
 
   // ---------------------------------------------------------------------------
@@ -824,17 +868,7 @@ export class Effects {
     const light = this.acquireLight();
     if (light) {
       light.position.copy(center);
-      light.intensity = 60;
-      this.scene.add(light);
-      this.add(
-        {
-          objects: [light],
-          animate: (age, l) => {
-            if (light) light.intensity = Math.max(0, 60 * (1 - age / l));
-          },
-        },
-        0.8,
-      );
+      this.addLightFlash(light, 60, 0.8);
     }
 
     // Fireball: several times the size of the biggest tower shell.
@@ -1062,22 +1096,11 @@ export class Effects {
     center.y += 0.3;
     const k = THREE.MathUtils.clamp(splashRadius, 0.5, 2);
 
-    let light: THREE.PointLight | null = null;
     if (withLight) {
-      light = this.acquireLight();
+      const light = this.acquireLight();
       if (light) {
         light.position.copy(center);
-        light.intensity = 4;
-        this.scene.add(light);
-        this.add(
-          {
-            objects: [light],
-            animate: (age, l) => {
-              if (light) light.intensity = Math.max(0, 4 * (1 - age / l));
-            },
-          },
-          0.35,
-        );
+        this.addLightFlash(light, 4, 0.35);
       }
     }
 
