@@ -70,18 +70,26 @@ describe('gun mounts', () => {
 describe('imported enemy models', () => {
   for (const kind of ENEMIES) {
     const file = path.join('public', 'models', `${kind}.glb`);
-    it(`${kind}.glb root node has a body child`, () => {
+    it(`${kind}.glb root node has a body descendant`, () => {
       const gltf = readGlb(file);
       const nodes: any[] = gltf.nodes ?? [];
       const root = nodes.find((n) => n.name === kind);
       expect(root, `no node named "${kind}"`).toBeDefined();
-      const childNames = (root.children ?? []).map((i: number) => nodes[i]?.name);
-      expect(childNames, `root "${kind}" has no child named "body"`).toContain('body');
+      // animated models hang the mesh under the armature, not directly
+      expect(isDescendant(gltf, kind, 'body'),
+        `root "${kind}" has no descendant named "body"`).toBe(true);
     });
     it(`${kind}.glb is smaller than 6 MB`, () => {
       expect(statSync(file).size, `${kind}.glb is larger than 6 MB`).toBeLessThan(6 * 1024 * 1024);
     });
   }
+  it('infantry.glb has walk and death animations and a skin', () => {
+    const gltf = readGlb(path.join('public', 'models', 'infantry.glb'));
+    const names = (gltf.animations ?? []).map((a: any) => a.name);
+    expect(names, 'infantry.glb animations').toContain('walk');
+    expect(names, 'infantry.glb animations').toContain('death');
+    expect(gltf.skins?.length ?? 0, 'infantry.glb has no skin').toBeGreaterThan(0);
+  });
 });
 
 describe('CREDITS.md', () => {
