@@ -2,15 +2,23 @@
 levels 0-2) from the imported realistic parts in build/: gun_<kind>.glb,
 sandbags.glb and crew_soldier.glb.
 
-Each model gets a thick ring of linked duplicates of the imported sandbag row
-(open at the back for atGun/howitzer) around an oversized gun, a crew of linked
-soldier duplicates under the turret, and procedural props (crates, jerrycans,
-flag) that appear as the tower levels up. The whole tower root content is scaled
-up per level (1.0 / 1.15 / 1.3) so higher ranks read as bigger.
+Each model gets a front shield of four big sandbag pieces parented to the
+`turret` empty (the node the renderer rotates), so the shield turns together
+with the gun: two pieces on each side of the barrel on a circle of radius
+SHIELD_RADIUS, tangent to it, one layer. At level 2 two more pieces stack on
+top of the inner two so the front gets taller at the top rank.
+
+A crew of two linked soldier duplicates (six for the squad) sits under the
+turret, and procedural props (crates, jerrycans, flag) appear as the tower
+levels up. Only the gun grows with the level (GUN_GROWTH on the gun mesh);
+the root is never scaled, so crew, shield and props keep their size at every
+level and the whole tower stays within one tile (everything but the gun and
+the props inside a 1.9 x 1.9 square around the centre).
 
 The squad is the exception: no gun. It gets an empty `turret` with an empty
 `barrel` anchor (the names the renderer aims and fires from), six riflemen in
-a loose skirmish line under the turret and a low, open sandbag arc in front.
+a loose skirmish line under the turret and the same four shield pieces in
+front of them.
 
 Exports public/models/<kind>_<level>.glb with JPEG textures like
 import_external.py.
@@ -46,49 +54,64 @@ JPEG_QUALITY = 85
 MAX_TEXTURE = 512
 CREW_MAX_TEXTURE = 1024
 
-# Per-kind geometry. radius is the base sandbag-ring radius at level 0; the
-# sandbag rows are scaled SAND_SCALE x in their local Y (thickness) and Z
-# (height). gun_scale multiplies the imported gun so it towers over the old
-# size. gap_back leaves the rear of the ring open (for the crew and a big
-# recoil).
+# Per-kind geometry. gun_scale multiplies the imported gun; props_radius is
+# the circle the upgrade props (crates, jerrycans, flag) are placed on, which
+# must keep them within 0.95 of the tower centre.
 KINDS = {
     # Gun sizes rise MG < mortar < AT gun < howitzer, all below a light tank
     # (0.95 x ENEMY_SCALE 3 = 2.85 long in the game).
-    'mg': {'radius': 0.85, 'gap_back': False, 'gun_scale': 2.0},
-    'mortar': {'radius': 0.90, 'gap_back': False, 'gun_scale': 3.4},
-    'atGun': {'radius': 1.15, 'gap_back': True, 'gun_scale': 2.45},
-    'howitzer': {'radius': 1.25, 'gap_back': True, 'gun_scale': 2.25},
+    'mg': {'props_radius': 0.85, 'gun_scale': 2.0},
+    'mortar': {'props_radius': 0.85, 'gun_scale': 3.4},
+    # gun_atGun.glb is 0.81 long, so 2.9 puts it at ~2.35.
+    'atGun': {'props_radius': 0.85, 'gun_scale': 2.9},
+    'howitzer': {'props_radius': 0.85, 'gun_scale': 2.25},
     # Type 63 rocket launcher: imported 0.598 long, 3.9x puts it at ~2.33,
-    # between the AT gun (~2.33) and the howitzer (~2.59).
-    'rocket': {'radius': 1.45, 'gap_back': True, 'gun_scale': 3.9},
+    # between the AT gun (~2.35) and the howitzer (~2.59).
+    'rocket': {'props_radius': 0.85, 'gun_scale': 3.9},
 }
-# Uniform scale applied to the whole tower root content per level (0, 1, 2).
-GROWTH = (1.0, 1.15, 1.3)
-# Level 2 adds one extra outer ring this far outside the inner ring.
-OUTER_RING_OFFSET = 0.25
-# Sandbag rows are stretched this much in local Y (thickness) and Z (height).
-SAND_SCALE = 1.3
+# Extra factor on the gun mesh scale per level (0, 1, 2): only the gun grows.
+GUN_GROWTH = (1.0, 1.1, 1.2)
+# Uniform scale applied to every sandbag shield piece (the imported piece is
+# 0.60 long x 0.18 thick x 0.24 tall; scaled uniformly, no squashing).
+SHIELD_SCALE = 1.2
+# Degrees around +X (forward) where the four shield pieces sit, two per side.
+SHIELD_ANGLES = (32.0, 75.0, -32.0, -75.0)
+# Shield circle radius per kind. One tile is 2.0 units and everything but the
+# gun and the props must stay within 0.95 of the tower centre, which caps the
+# radius: a scaled piece is 0.72 long, so its tangent corners reach
+# radius + 0.36 across the 75 deg angle, i.e. about 0.778 at the 0.95 limit.
+# 0.75 keeps a small margin for every kind.
+SHIELD_RADIUS = {
+    'mg': 0.75,
+    'mortar': 0.75,
+    'atGun': 0.75,
+    'howitzer': 0.75,
+    'rocket': 0.75,
+    'squad': 0.75,
+}
 # Crew positions in turret space (x forward, y left), feet on the ground.
-# Exactly two soldiers per kind, kneeling inside the sandbag ring.
+# Exactly two soldiers per kind, no growth. The soldier is about 0.59 wide and
+# 0.44 deep, so every position must stay within 0.95 of the centre like the
+# shield does: the rear loader sits at x -0.62 (not further back, which would
+# push him past the tile edge) and the rocket's second soldier at y 0.72.
 CREW_POS = {
     'mg': [(-0.50, 0.30), (-0.50, -0.30)],
     'mortar': [(-0.35, 0.40), (-0.35, -0.40)],
     'atGun': [(-0.35, 0.55), (-0.35, -0.55)],
     'howitzer': [(-0.35, 0.65), (-0.35, -0.65)],
-    'rocket': [(-0.85, 0.0), (0.05, 1.05)],
+    'rocket': [(-0.62, 0.0), (0.05, 0.72)],
 }
 
-# Infantry squad: no gun. Six riflemen in a loose skirmish line behind a low,
-# open sandbag arc in front (+X only). `radius` is the arc radius; `arc` is
-# the span in degrees around +X; `crew` positions are in turret space (x
-# forward, y left), two staggered rows; the jitter (fixed seed) keeps the line
-# from looking stamped out. The `barrel` anchor sits at the front soldier's
-# rifle height, 0.5 ahead of the turret origin.
+# Infantry squad: no gun. Six riflemen in a loose skirmish line behind the
+# four shield pieces. `crew` positions are in turret space (x forward, y
+# left), two staggered rows; the jitter (fixed seed) keeps the line from
+# looking stamped out. The `barrel` anchor sits at the front soldier's rifle
+# height, 0.5 ahead of the turret origin. The rows stay within y +-0.6: a
+# soldier is 0.44 deep and turns up to 12 degrees, so anything further out
+# would leave the tile.
 SQUAD = {
-    'radius': 1.05,
-    'arc': (-60.0, 60.0),
     'crew': [(0.25, -0.6), (0.25, 0.0), (0.25, 0.6),
-             (-0.35, -0.3), (-0.35, 0.3), (-0.35, 0.9)],
+             (-0.35, -0.3), (-0.35, 0.3), (-0.35, 0.6)],
     'yaw_jitter': 12.0,  # degrees around Z
     'pos_jitter': 0.05,  # x and y
     'seed': 7,
@@ -134,16 +157,14 @@ def _normalize_sandbag_template(template):
     return max(xs) - min(xs), max(zs) - min(zs)
 
 
-def sandbag_ring_external(root, radius, layers, gap_back, arc=None):
-    """Closed ring of linked duplicates of the imported sandbag row.
-
-    Each segment shares one mesh datablock, so the row is stored once per file.
-    The row is stretched to fill the chord along the tangent and scaled
-    SAND_SCALE x in thickness (local Y) and height (local Z). `arc`, when
-    given, is an (a_min, a_max) radian span of the circle to fill instead of
-    the full ring: an open, partial arc (the squad's low front wall). Returns
-    a list of (segment, radius) pairs for verification.
-    """
+def add_shield(turret, radius, level):
+    """Front shield: big sandbag pieces parented to the turret so they turn
+    with the gun. Four pieces on a circle of `radius` around the turret origin
+    at SHIELD_ANGLES degrees from +X, each tangent to the circle (its X axis
+    perpendicular to the radius), bottom on the ground, one layer, scaled
+    uniformly by SHIELD_SCALE. Pieces are linked duplicates, so the mesh is
+    stored once. At level 2 two more pieces stack on top of the two inner
+    (+32, -32) pieces. Returns the normalised piece height."""
     imported = _import_glb(os.path.join(BUILD, 'sandbags.glb'))
     meshes = [obj for obj in imported if obj.type == 'MESH']
     if not meshes:
@@ -151,71 +172,39 @@ def sandbag_ring_external(root, radius, layers, gap_back, arc=None):
     template = meshes[0]
     row_len, height = _normalize_sandbag_template(template)
 
-    if arc is None:
-        n = math.ceil(2 * math.pi * radius / 0.5)
-        chord = 2 * radius * math.sin(math.pi / n) * 1.08
-    else:
-        span = arc[1] - arc[0]
-        n = max(2, math.ceil(span * radius / 0.5))
-        chord = 2 * radius * math.sin(span / (2 * n)) * 1.08
-    scale_x = chord / row_len
-    # Layers stack directly on one another at the scaled row height (~0.77).
-    step = height * SAND_SCALE
-
-    placed = []
-    for layer in range(layers):
-        for i in range(n):
-            if arc is None:
-                a = 2 * math.pi * (i + 0.5 * (layer % 2)) / n
-            else:
-                a = arc[0] + (i + 0.5 + 0.5 * (layer % 2)) * (arc[1] - arc[0]) / n
-            if arc is None and gap_back and abs(a - math.pi) < 0.6:  # opening at the back
-                continue
-            seg = template.copy()  # linked duplicate: shares the mesh data
-            bpy.context.collection.objects.link(seg)
-            seg.name = f'sandbag_{layer}_{i}'
-            parent(seg, root)
-            # Translation to the ring point, then rotate so the row's X axis is
-            # tangent to the circle, then stretch along the tangent (X) and
-            # fatten the row in thickness (Y) and height (Z).
-            seg.matrix_world = (
-                Matrix.Translation((radius * math.cos(a),
-                                    radius * math.sin(a), layer * step))
-                @ Matrix.Rotation(a + math.pi / 2, 4, 'Z')
-                @ Matrix.Diagonal((scale_x, SAND_SCALE, SAND_SCALE, 1.0)))
-            placed.append((seg, radius))
+    angles = list(SHIELD_ANGLES)
+    if level == 2:  # fortified top rank: stack two more on the inner pieces
+        angles += [SHIELD_ANGLES[0], SHIELD_ANGLES[2]]
+    for i, deg in enumerate(angles):
+        a = math.radians(deg)
+        piece = template if i == 0 else template.copy()  # linked duplicate
+        if i != 0:
+            bpy.context.collection.objects.link(piece)
+        piece.name = f'shield_{i}'
+        piece.parent = turret
+        piece.matrix_parent_inverse = Matrix.Identity(4)
+        # On the circle, rotated so the piece's X axis is tangent to it, then
+        # scaled uniformly (no squashing). The second layer sits on top of the
+        # first at the scaled piece height. The imported object carries a
+        # quaternion rotation mode, so the transform is set as one matrix
+        # (translation @ rotation @ uniform scale) rather than via the
+        # location/rotation_euler/scale channels.
+        z = height * SHIELD_SCALE if i >= len(SHIELD_ANGLES) else 0.0
+        piece.matrix_world = (
+            Matrix.Translation((radius * math.cos(a),
+                                radius * math.sin(a), z))
+            @ Matrix.Rotation(a + math.pi / 2, 4, 'Z')
+            @ Matrix.Diagonal((SHIELD_SCALE, SHIELD_SCALE, SHIELD_SCALE, 1.0)))
     for obj in imported:  # template and its empty are no longer needed
         bpy.data.objects.remove(obj, do_unlink=True)
-    return placed
-
-
-def check_rings(placed, label):
-    """Verify every segment sits on its ring, tangent to it. Raise on failure."""
-    bpy.context.view_layer.update()
-    worst_r, worst_a = 0.0, 0.0
-    for seg, radius in placed:
-        loc = seg.matrix_world.translation
-        worst_r = max(worst_r, abs(math.hypot(loc.x, loc.y) - radius))
-        radial = Vector((loc.x, loc.y, 0.0))
-        if radial.length > 1e-9:
-            radial.normalize()
-        x_axis = seg.matrix_world.col[0].to_3d()
-        if x_axis.length > 1e-9:
-            x_axis.normalize()
-            # deviation of the X axis from perpendicular to the radius
-            worst_a = max(worst_a, math.degrees(math.asin(min(1.0, abs(x_axis.dot(radial))))))
-    ok = worst_r <= 0.01 and worst_a <= 2.0
-    status = 'OK' if ok else 'FAIL'
-    print(f'  ring check {label}: {len(placed)} segments, '
-          f'max radius err {worst_r:.4f} (<=0.01), '
-          f'max tangent err {worst_a:.2f} deg (<=2) -> {status}')
-    if not ok:
-        raise RuntimeError(f'ring check failed for {label}')
+    return height
 
 
 def add_gun(root, kind, level):
     """Import the oversized gun under a `turret` empty, with a `barrel` empty
-    at the muzzle. Returns the turret so the crew can be parented to it."""
+    at the muzzle. Returns the turret so the crew and the shield can be
+    parented to it. Only the gun grows with the level: an extra GUN_GROWTH
+    factor on the gun mesh scale; the root is never scaled."""
     imported = _import_glb(os.path.join(BUILD, f'gun_{kind}.glb'))
     meshes = [obj for obj in imported if obj.type == 'MESH']
     if not meshes:
@@ -225,7 +214,7 @@ def add_gun(root, kind, level):
     parent(turret, root)
     parent(body, turret)  # keep its transform
     body.name = 'gun'
-    g = KINDS[kind]['gun_scale']
+    g = KINDS[kind]['gun_scale'] * GUN_GROWTH[level]
     body.scale = (g, g, g)  # make the gun much bigger than before
     bpy.context.view_layer.update()
     # Muzzle: +X end of the gun's world bounding box at 60% of its height.
@@ -245,75 +234,15 @@ def add_gun(root, kind, level):
     return turret
 
 
-def _bbox_turret_space(obj, turret_inv):
-    """(min, max) corners of obj's bounding box expressed in turret space."""
-    mins = Vector((math.inf, math.inf, math.inf))
-    maxs = Vector((-math.inf, -math.inf, -math.inf))
-    for corner in obj.bound_box:
-        point = turret_inv @ (obj.matrix_world @ Vector(corner))
-        mins = Vector(map(min, mins, point))
-        maxs = Vector(map(max, maxs, point))
-    return mins, maxs
-
-
-def _boxes_overlap(a_min, a_max, b_min, b_max):
-    """True when two axis-aligned boxes intersect (strict, shared faces ok)."""
-    return (a_min.x < b_max.x and a_max.x > b_min.x and
-            a_min.y < b_max.y and a_max.y > b_min.y and
-            a_min.z < b_max.z and a_max.z > b_min.z)
-
-
-def _push_crew_clear_of_gun(turret, kind, crew_objs):
-    """Push any crew member whose box intersects the gun's box (both in turret
-    space) further out along +/-y until it clears, then print final positions."""
-    bpy.context.view_layer.update()
-    turret_inv = turret.matrix_world.inverted()
-    g_min = Vector((math.inf, math.inf, math.inf))
-    g_max = Vector((-math.inf, -math.inf, -math.inf))
-    for child in turret.children:
-        if child.type != 'MESH' or child.name.startswith('crew_'):
-            continue
-        c_min, c_max = _bbox_turret_space(child, turret_inv)
-        g_min = Vector(map(min, g_min, c_min))
-        g_max = Vector(map(max, g_max, c_max))
-    if math.isinf(g_min.x):  # no gun mesh found under the turret
-        return
-    step = 0.05
-    finals = []
-    for crew in crew_objs:
-        # The crew has no rotation and scale 1 with an identity parent inverse,
-        # so its turret-space box is just its local box translated by location.
-        l_min = Vector((math.inf, math.inf, math.inf))
-        l_max = Vector((-math.inf, -math.inf, -math.inf))
-        for corner in crew.bound_box:
-            v = Vector(corner)
-            l_min = Vector(map(min, l_min, v))
-            l_max = Vector(map(max, l_max, v))
-        x, y = crew.location.x, crew.location.y
-        sign = 1.0 if y >= 0.0 else -1.0
-        for _ in range(80):  # at most 4.0 units of push
-            c_min = Vector((l_min.x + x, l_min.y + y, l_min.z))
-            c_max = Vector((l_max.x + x, l_max.y + y, l_max.z))
-            if not _boxes_overlap(c_min, c_max, g_min, g_max):
-                break
-            y += sign * step
-        crew.location = (x, y, 0.0)
-        finals.append((crew.name, x, y))
-    print(f'  crew {kind} final: ' +
-          ', '.join(f'{n}=({fx:.2f}, {fy:.2f})' for n, fx, fy in finals))
-
-
 def add_crew(turret, kind):
     """Place linked duplicates of the crew soldier under the turret so they turn
-    with the gun. Each faces +X (no extra rotation), feet on the ground. A crew
-    member whose box would intersect the gun's box is pushed further out along y
-    until it clears the gun."""
+    with the gun. Each faces +X (no extra rotation), feet on the ground, at the
+    hand-placed CREW_POS; no growth."""
     imported = _import_glb(os.path.join(BUILD, 'crew_soldier.glb'))
     meshes = [obj for obj in imported if obj.type == 'MESH']
     if not meshes:
         raise RuntimeError('crew_soldier.glb contains no mesh object')
     template = meshes[0]
-    crew_objs = []
     for i, (x, y) in enumerate(CREW_POS[kind]):
         crew = template if i == 0 else template.copy()
         if i != 0:
@@ -324,17 +253,14 @@ def add_crew(turret, kind):
         crew.location = (x, y, 0.0)
         crew.rotation_euler = (0.0, 0.0, 0.0)
         crew.scale = (1.0, 1.0, 1.0)
-        crew_objs.append(crew)
     for obj in imported:  # drop the imported root empty, keep the soldier mesh
         if obj.type != 'MESH':
             bpy.data.objects.remove(obj, do_unlink=True)
-    # Positions in CREW_POS are hand-placed inside the ring; no automatic push
-    # (the gun's bounding box covers most of the ring, so a box test is too crude).
 
 
 def _crate_stack(root, wood, lid, x, y, z_rot):
     """Two ammo crates stacked, the top one slightly rotated; each has a lid.
-    Every box is parented to the root so it grows and moves with the tower."""
+    Every box is parented to the root."""
     parts = [
         box('crate_lo', (0.35, 0.22, 0.20), (x, y, 0.10), wood, rotation=(0, 0, z_rot)),
         box('crate_lo_lid', (0.30, 0.18, 0.03), (x, y, 0.215), lid, rotation=(0, 0, z_rot)),
@@ -351,7 +277,8 @@ def _crate_stack(root, wood, lid, x, y, z_rot):
 def add_props(root, kind, level, radius):
     """Procedural parts that appear with upgrades, parented to the root (they do
     not turn with the gun): crates from level 1, more crates + jerrycans + a
-    flag from level 2."""
+    flag from level 2. `radius` is the props circle; positions on it must keep
+    every prop within 0.95 of the tower centre."""
     if level < 1:
         return
     wood = mat('crate_wood', (0.33, 0.22, 0.10))
@@ -359,7 +286,7 @@ def add_props(root, kind, level, radius):
     olive = mat('crate_olive', (0.22, 0.24, 0.12))
     pole = mat('flag_pole', (0.20, 0.20, 0.22), metallic=0.4)
 
-    # Back-left crate stack just inside the ring (level 1 and 2).
+    # Back-left crate stack (level 1 and 2).
     d = radius * 0.60
     bl_x = d * math.cos(math.radians(140))
     bl_y = d * math.sin(math.radians(140))
@@ -370,7 +297,7 @@ def add_props(root, kind, level, radius):
         br_x = d * math.cos(math.radians(-140))
         br_y = d * math.sin(math.radians(-140))
         _crate_stack(root, wood, lid, br_x, br_y, 0.0)
-        # Three olive jerrycans clustered on the left, just inside the ring.
+        # Three olive jerrycans clustered on the left.
         for i, deg in enumerate((80, 100, 120)):
             a = math.radians(deg)
             jx = radius * 0.62 * math.cos(a)
@@ -401,9 +328,8 @@ def add_squad_turret(root):
 
 def add_squad_crew(turret):
     """Six linked duplicates of the crew soldier (the template add_crew uses)
-    under the turret so they turn with it: two staggered rows in a loose
-    skirmish line, each facing +X with a small yaw and position jitter from a
-    fixed seed."""
+    under the turret: two staggered rows in a loose skirmish line, each facing
+    +X with a small yaw and position jitter from a fixed seed."""
     imported = _import_glb(os.path.join(BUILD, 'crew_soldier.glb'))
     meshes = [obj for obj in imported if obj.type == 'MESH']
     if not meshes:
@@ -433,7 +359,7 @@ def add_squad_props(root, level):
     """Upgrade props for the squad: an ammo crate stack behind the left flank
     from level 1, a second stack and the flag from level 2 (no jerrycans: the
     skirmish line fills the middle). The stacks sit behind the back row, clear
-    of the riflemen, where the other kinds tuck theirs inside the ring."""
+    of the riflemen, all within 0.95 of the centre like the other kinds."""
     if level < 1:
         return
     wood = mat('crate_wood', (0.33, 0.22, 0.10))
@@ -441,11 +367,11 @@ def add_squad_props(root, level):
     olive = mat('crate_olive', (0.22, 0.24, 0.12))
     pole = mat('flag_pole', (0.20, 0.20, 0.22), metallic=0.4)
 
-    _crate_stack(root, wood, lid, -1.0, 0.45, 0.0)
+    _crate_stack(root, wood, lid, -0.72, 0.45, 0.0)
     if level == 2:
-        _crate_stack(root, wood, lid, -1.0, -0.45, 0.0)
+        _crate_stack(root, wood, lid, -0.72, -0.45, 0.0)
         # A short flag pole behind the stacks with a small olive flag.
-        fx, fy = -1.15, 0.05
+        fx, fy = -0.78, 0.05
         flag_pole = cylinder('flag_pole', 0.02, 1.6, (fx, fy, 0.8), pole,
                              axis='Z', segments=8)
         parent(flag_pole, root)
@@ -454,22 +380,15 @@ def add_squad_props(root, level):
 
 
 def build_squad(level):
-    """One squad model: a low open sandbag arc in front, the empty turret with
-    its barrel anchor, the six-man skirmish line and the level props. Grown
-    like the other kinds (GROWTH); the arc is one layer at level 0, two at
-    levels 1 and 2, and there is no extra outer ring."""
+    """One squad model: the empty turret with its barrel anchor, the four
+    shield pieces in front of the riflemen, the six-man skirmish line and the
+    level props. No growth: the root is never scaled."""
     reset_scene()
     root = empty(f'squad_{level}')
-    radius = SQUAD['radius']
-    arc = (math.radians(SQUAD['arc'][0]), math.radians(SQUAD['arc'][1]))
-    placed = sandbag_ring_external(root, radius, min(level + 1, 2), False,
-                                   arc=arc)
-    check_rings(placed, f'squad_{level}')  # the arc lies on the same circle
     turret = add_squad_turret(root)
+    add_shield(turret, SHIELD_RADIUS['squad'], level)
     add_squad_crew(turret)
     add_squad_props(root, level)
-    g = GROWTH[level]
-    root.scale = (g, g, g)
     bpy.context.view_layer.update()
     export_glb(f'squad_{level}')
 
@@ -488,6 +407,40 @@ def _scene_extent():
             maxs = Vector(map(max, maxs, point))
         found = True
     return (maxs - mins) if found else Vector((0.0, 0.0, 0.0))
+
+
+def _check_tile_fit(name):
+    """Check that the crew and the shield fit inside a 1.9 x 1.9 square centred
+    on the origin (XY). The gun mesh ('gun') and the props (crates, jerrycans,
+    flag) are excluded: the gun may overhang the tile and the props are placed
+    on their own circle. The real mesh vertices are used, not the bounding
+    boxes: a rotated piece's bbox is larger than the piece itself. Raises when
+    the crew or a shield piece sticks out."""
+    bpy.context.view_layer.update()
+    min_x = min_y = math.inf
+    max_x = max_y = -math.inf
+    found = False
+    for obj in bpy.context.scene.objects:
+        if obj.type != 'MESH':
+            continue
+        if obj.name == 'gun' or obj.name.startswith(('crate', 'jerrycan', 'flag')):
+            continue
+        for vert in obj.data.vertices:
+            point = obj.matrix_world @ vert.co
+            min_x = min(min_x, point.x)
+            max_x = max(max_x, point.x)
+            min_y = min(min_y, point.y)
+            max_y = max(max_y, point.y)
+        found = True
+    if not found:
+        return
+    worst = max(abs(min_x), abs(max_x), abs(min_y), abs(max_y))
+    print(f'  tile fit {name}: crew+shield XY [{min_x:.3f}, {max_x:.3f}] x '
+          f'[{min_y:.3f}, {max_y:.3f}], max |coord| {worst:.3f} (<= 0.95)')
+    if worst > 0.95 + 1e-6:
+        raise RuntimeError(
+            f'{name}: crew+shield extends {worst:.3f} from the centre, '
+            f'more than the 0.95 tile limit')
 
 
 def _crew_image_names():
@@ -544,6 +497,7 @@ def export_glb(name):
     path = os.path.join(OUT_DIR, f'{name}.glb')
     _shrink_textures(MAX_TEXTURE)
     extent = _scene_extent()
+    _check_tile_fit(name)
     bpy.ops.export_scene.gltf(
         filepath=path,
         export_format='GLB',
@@ -561,22 +515,14 @@ def export_glb(name):
 
 def main():
     for kind, cfg in KINDS.items():
-        radius = cfg['radius']
-        gap_back = cfg['gap_back']
         for level in (0, 1, 2):
             reset_scene()
             root = empty(f'{kind}_{level}')
-            placed = sandbag_ring_external(root, radius, level + 1, gap_back)
-            if level == 2:  # fortified top level: one more ring outside
-                placed += sandbag_ring_external(root, radius + OUTER_RING_OFFSET,
-                                                1, gap_back)
-            check_rings(placed, f'{kind}_{level}')
             turret = add_gun(root, kind, level)
+            add_shield(turret, SHIELD_RADIUS[kind], level)
             add_crew(turret, kind)
-            add_props(root, kind, level, radius)
-            # Grow the whole tower (ring, crew, gun, props) for higher ranks.
-            g = GROWTH[level]
-            root.scale = (g, g, g)
+            add_props(root, kind, level, cfg['props_radius'])
+            # The root is not scaled: only the gun grew in add_gun.
             bpy.context.view_layer.update()
             export_glb(f'{kind}_{level}')
     for level in (0, 1, 2):
