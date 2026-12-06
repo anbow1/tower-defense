@@ -4,6 +4,7 @@ import type { Tower } from '../logic/buildings';
 import { BARBED_WIRE, TOWERS } from '../logic/data';
 import { MAX_WAVES } from '../logic/game';
 import type { Game, GamePhase } from '../logic/game';
+import { ROCKET_COST } from '../logic/strike';
 import type { BuildController, Tool } from './buildController';
 
 /** Build bar entries in hotbar order, with short display names. */
@@ -27,7 +28,8 @@ const PHASE_TEXT: Record<GamePhase, string> = {
 
 const HELP_TEXT =
   'WASD: move  Q/E: rotate  Right mouse: orbit  Shift+drag / middle mouse: pan  ' +
-  'Wheel: zoom  Space: next wave  1-7: build  U: upgrade  X: sell  R: repair  Esc: cancel';
+  'Wheel: zoom  Space: next wave  1-7: build  U: upgrade  X: sell  R: repair  ' +
+  'V: fire V2 rocket  Esc: cancel';
 
 /** How long a transient message stays on screen, in milliseconds. */
 const MESSAGE_MS = 2500;
@@ -56,6 +58,11 @@ export class Hud {
 
   private readonly buildButtons = new Map<Exclude<Tool, null>, HTMLButtonElement>();
   private readonly nextWaveButton: HTMLButtonElement;
+
+  // V2 super weapon box, above the build bar.
+  private readonly strikeState: HTMLElement;
+  private readonly buyRocketButton: HTMLButtonElement;
+  private readonly fireRocketButton: HTMLButtonElement;
 
   // Selected tower panel.
   private readonly panel: HTMLElement;
@@ -114,6 +121,20 @@ export class Hud {
     this.nextWaveButton = this.make('button', 'hud-nextwave', bar, 'Next wave');
     this.nextWaveButton.addEventListener('click', () => {
       const msg = this.controller.handleKey('Space');
+      if (msg) this.showMessage(msg);
+    });
+
+    // V2 super weapon, its own box above the build bar.
+    const strike = this.make('div', 'hud-strike', root);
+    this.strikeState = this.make('div', 'hud-strike-state', strike, 'No rocket');
+    this.buyRocketButton = this.make('button', '', strike, `Buy V2 rocket ${ROCKET_COST}`);
+    this.buyRocketButton.addEventListener('click', () => {
+      const msg = this.controller.buyRocket();
+      if (msg) this.showMessage(msg);
+    });
+    this.fireRocketButton = this.make('button', '', strike, 'Fire V2 (V)');
+    this.fireRocketButton.addEventListener('click', () => {
+      const msg = this.controller.beginStrikeAim();
       if (msg) this.showMessage(msg);
     });
 
@@ -228,6 +249,18 @@ export class Hud {
     if (nextEnabled !== this.lastNextEnabled) {
       this.lastNextEnabled = nextEnabled;
       this.nextWaveButton.disabled = !nextEnabled;
+    }
+
+    // V2 box: one rocket at a time, and only a loaded one may be fired.
+    const loaded = game.rocketLoaded;
+    const state = loaded ? 'Rocket ready' : 'No rocket';
+    if (this.strikeState.textContent !== state) this.strikeState.textContent = state;
+    const buyDisabled = loaded || !game.wallet.canAfford(ROCKET_COST);
+    if (this.buyRocketButton.disabled !== buyDisabled) this.buyRocketButton.disabled = buyDisabled;
+    if (this.fireRocketButton.disabled !== !loaded) this.fireRocketButton.disabled = !loaded;
+    const aiming = this.controller.strikeAiming;
+    if (this.fireRocketButton.classList.contains('active') !== aiming) {
+      this.fireRocketButton.classList.toggle('active', aiming);
     }
 
     // Selected tower panel.

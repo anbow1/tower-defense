@@ -61,6 +61,7 @@ describe('Effects', () => {
       towersDestroyed: [],
       spawned: [],
       leaked: [],
+      strikes: [],
       waveCleared: null,
     };
   }
@@ -130,6 +131,7 @@ describe('Effects', () => {
       towersDestroyed: [{ towerId: tower!.id, towerKind: 'mg', x: 4, y: 6, enemyId: 1 }],
       spawned: [],
       leaked: [],
+      strikes: [],
       waveCleared: null,
     };
     effects.handle(events, world);

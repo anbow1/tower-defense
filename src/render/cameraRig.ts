@@ -46,12 +46,19 @@ export class CameraRig {
 
   private bounds: CameraBounds;
 
+  // Camera shake: a decaying jitter added to the camera position.
+  private shakeTime = 0;
+  private shakeDuration = 0;
+  private shakeStrength = 0;
+  private shakeClock = 0;
+
   constructor(bounds: CameraBounds) {
     this.bounds = bounds;
   }
 
   /** Advance the rig by dt seconds with the given key input. */
   update(dt: number, input: CameraInput): void {
+    this.advanceShake(dt);
     this.yaw += input.rotate * CameraRig.limits.rotateSpeed * dt;
 
     // Pan speed scales linearly with distance (22 u/s at distance 38).
@@ -96,6 +103,41 @@ export class CameraRig {
     );
   }
 
+  /**
+   * Shake the camera. `strength` is the offset in world units at the start,
+   * `seconds` how long it lasts; the offset fades to zero over that time. A
+   * weaker shake running already is left alone, a stronger one takes over.
+   */
+  shake(strength: number, seconds: number): void {
+    if (!(strength > 0) || !(seconds > 0)) return;
+    if (strength < this.shakeStrength && this.shakeTime > 0) return;
+    this.shakeStrength = strength;
+    this.shakeDuration = seconds;
+    this.shakeTime = seconds;
+  }
+
+  private advanceShake(dt: number): void {
+    if (this.shakeTime <= 0) return;
+    this.shakeClock += dt;
+    this.shakeTime = Math.max(0, this.shakeTime - dt);
+    if (this.shakeTime === 0) this.shakeStrength = 0;
+  }
+
+  /**
+   * Jitter for this frame, from a fixed pseudo-noise so a shake is repeatable.
+   * Zero when the camera is not shaking.
+   */
+  private shakeOffset(): THREE.Vector3 {
+    if (this.shakeTime <= 0 || this.shakeStrength <= 0) return new THREE.Vector3();
+    const k = this.shakeStrength * (this.shakeTime / this.shakeDuration);
+    const t = this.shakeClock;
+    return new THREE.Vector3(
+      Math.sin(t * 47.3) * k,
+      Math.sin(t * 61.7 + 1.7) * k * 0.6,
+      Math.cos(t * 53.1 + 0.4) * k,
+    );
+  }
+
   /** World position the camera should sit at. */
   cameraPosition(): THREE.Vector3 {
     const horizontal = this.distance * Math.cos(this.pitch);
@@ -106,9 +148,9 @@ export class CameraRig {
     );
   }
 
-  /** Place a camera on this rig. */
+  /** Place a camera on this rig, shaken if a shake is running. */
   apply(camera: THREE.PerspectiveCamera): void {
-    camera.position.copy(this.cameraPosition());
+    camera.position.copy(this.cameraPosition()).add(this.shakeOffset());
     camera.lookAt(this.target);
   }
 

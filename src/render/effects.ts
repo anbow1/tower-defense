@@ -7,9 +7,13 @@ import type {
   ShotEvent,
   TowerDestroyedEvent,
 } from '../logic/combat';
+import { ROCKET_FLIGHT_TIME, ROCKET_RADIUS } from '../logic/strike';
+import type { StrikeEvent } from '../logic/strike';
 import type { EnemyKind } from '../logic/types';
+import { pathLength, positionAt } from '../logic/map';
 import type { GameMap } from '../logic/map';
 import { TILE, tileToWorld } from './coords';
+import { DECOR_LAYOUT } from './decor';
 import { groundHeight } from './terrain';
 import type { World } from './world';
 import { EffectPool } from './effectPool';
@@ -21,6 +25,21 @@ const MAX_EFFECTS = 300;
 const MAX_FLASH_LIGHTS = 4;
 /** Smoke puffs a rocket leaves along its flight path. */
 const ROCKET_TRAIL_PUFFS = 10;
+
+/** Scenery key of the V2 launch site the super weapon flies out of. */
+const V2_PAD_KEY = 'decor_v2Base';
+/** World units above the ground where the V2 leaves the launch site. */
+const STRIKE_LAUNCH_HEIGHT = 6;
+/** Seconds before the impact that the falling streak becomes visible. */
+const STRIKE_STREAK_TIME = 0.8;
+/** World units above the target the streak falls from. */
+const STRIKE_STREAK_HEIGHT = 30;
+/** How often the launch pad spits out smoke and flame, in seconds. */
+const STRIKE_PAD_STEP = 0.05;
+/** Seconds the launch pad keeps burning after the rocket is gone. */
+const STRIKE_PAD_TIME = 1.2;
+/** How long the V2 scorch mark stays on the ground, in seconds. */
+const STRIKE_SCORCH_LIFE = 14;
 
 // Shared geometries, created once and reused by every effect.
 const BOX_GEO = new THREE.BoxGeometry(1, 1, 1);
@@ -142,6 +161,10 @@ export class Effects {
     }
     for (const destroyed of events.towersDestroyed) {
       this.spawnTowerDestroyed(destroyed);
+    }
+    for (const strike of events.strikes) {
+      if (strike.phase === 'launch') this.spawnStrikeLaunch(strike);
+      else this.spawnStrikeImpact(strike);
     }
   }
 
@@ -646,6 +669,294 @@ export class Effects {
     const pos = tileToWorld(destroyed.x, destroyed.y, this.map);
     this.spawnExplosion(pos, 1.5, true, true);
     this.spawnWreck(pos);
+  }
+
+  // ---------------------------------------------------------------------------
+  // V2 rocket strike
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Where the V2 flies out of: the launch site scenery when the layout has
+   * one, otherwise the end of the road.
+   */
+  private strikeSite(): THREE.Vector3 {
+    const pad = DECOR_LAYOUT.find((entry) => entry.key === V2_PAD_KEY);
+    if (pad) return new THREE.Vector3(pad.x, groundHeight(pad.x, pad.z), pad.z);
+    const end = positionAt(this.map, pathLength(this.map));
+    return tileToWorld(end.x, end.y, this.map);
+  }
+
+  /**
+   * The V2 leaving its launch site: an exhaust flame and a thick column of
+   * smoke off the pad, then a bright streak falling onto the target during the
+   * last `STRIKE_STREAK_TIME` seconds of the flight.
+   */
+  private spawnStrikeLaunch(strike: StrikeEvent): void {
+    const site = this.strikeSite();
+    const pad = site.clone();
+    pad.y += STRIKE_LAUNCH_HEIGHT;
+
+    const target = tileToWorld(strike.x, strike.y, this.map);
+    const streakTop = target.clone();
+    streakTop.y += STRIKE_STREAK_HEIGHT;
+    const streakAt = Math.max(0, ROCKET_FLIGHT_TIME - STRIKE_STREAK_TIME);
+    const streakFall = Math.max(ROCKET_FLIGHT_TIME - streakAt, 1e-6);
+
+    const streakMat = fadeMat(0xffe6b0);
+    const streak = new THREE.Mesh(BOX_GEO, streakMat);
+    streak.scale.set(0.25, 2.6, 0.25);
+    streak.visible = false;
+    this.scene.add(streak);
+
+    const padPuffs = Math.floor(STRIKE_PAD_TIME / STRIKE_PAD_STEP);
+    const trailPuffs = Math.floor(STRIKE_STREAK_TIME / STRIKE_PAD_STEP);
+    let emittedPad = 0;
+    let emittedTrail = 0;
+
+    this.add(
+      {
+        objects: [streak],
+        animate: (age) => {
+          // 1. The pad burns while the rocket climbs away from it.
+          while (emittedPad < padPuffs && age >= (emittedPad + 1) * STRIKE_PAD_STEP) {
+            this.emitLaunchPuff(pad);
+            emittedPad += 1;
+          }
+          if (age < streakAt) return;
+
+          // 2. The last stretch: a bright streak drops out of the sky.
+          const t = THREE.MathUtils.clamp((age - streakAt) / streakFall, 0, 1);
+          streak.visible = true;
+          streak.position.lerpVectors(streakTop, target, t);
+          streakMat.opacity = Math.min(1, (age - streakAt) * 8);
+          while (emittedTrail < trailPuffs) {
+            const due = streakAt + (emittedTrail + 1) * STRIKE_PAD_STEP;
+            if (age < due) break;
+            this.emitStreakPuff(streak.position);
+            emittedTrail += 1;
+          }
+        },
+      },
+      ROCKET_FLIGHT_TIME,
+    );
+  }
+
+  /** One smoke puff and one flame off the burning launch pad. */
+  private emitLaunchPuff(pad: THREE.Vector3): void {
+    const angle = Math.random() * Math.PI * 2;
+    this.smokeSystem.emit({
+      position: pad,
+      velocity: new THREE.Vector3(
+        Math.cos(angle) * (0.4 + Math.random() * 0.6),
+        7 + Math.random() * 4,
+        Math.sin(angle) * (0.4 + Math.random() * 0.6),
+      ),
+      life: 1.6 + Math.random() * 1.2,
+      size0: 1.2,
+      size1: 4.5,
+      color0: color(0.62, 0.6, 0.57),
+      color1: color(0.26, 0.25, 0.24),
+      alpha0: 0.6,
+      alpha1: 0,
+      drag: 0.8,
+    });
+    this.fireSystem.emit({
+      position: pad,
+      velocity: new THREE.Vector3(
+        (Math.random() - 0.5) * 2,
+        3 + Math.random() * 4,
+        (Math.random() - 0.5) * 2,
+      ),
+      life: 0.18 + Math.random() * 0.16,
+      size0: 1.8,
+      size1: 0.6,
+      color0: color(1, 0.92, 0.6),
+      color1: color(1, 0.45, 0.1),
+      alpha0: 1,
+      alpha1: 0,
+      drag: 2,
+    });
+  }
+
+  /** A wisp of smoke and a spark left by the falling streak. */
+  private emitStreakPuff(at: THREE.Vector3): void {
+    this.smokeSystem.emit({
+      position: at,
+      velocity: new THREE.Vector3((Math.random() - 0.5) * 0.6, 0.4, (Math.random() - 0.5) * 0.6),
+      life: 0.7 + Math.random() * 0.5,
+      size0: 0.5,
+      size1: 2,
+      color0: color(0.7, 0.68, 0.64),
+      color1: color(0.35, 0.34, 0.32),
+      alpha0: 0.5,
+      alpha1: 0,
+      drag: 1.2,
+    });
+    this.fireSystem.emit({
+      position: at,
+      velocity: new THREE.Vector3((Math.random() - 0.5) * 0.8, -1, (Math.random() - 0.5) * 0.8),
+      life: 0.12 + Math.random() * 0.1,
+      size0: 1.1,
+      size1: 0.3,
+      color0: color(1, 0.95, 0.7),
+      color1: color(1, 0.5, 0.1),
+      alpha0: 1,
+      alpha1: 0,
+    });
+  }
+
+  /**
+   * The V2 landing: a fireball far bigger and longer than a howitzer's, a ring
+   * of dust rolling out to the blast radius, a tall smoke mushroom that lingers
+   * and a scorch mark the size of the blast.
+   */
+  private spawnStrikeImpact(strike: StrikeEvent): void {
+    const ground = tileToWorld(strike.x, strike.y, this.map);
+    const center = ground.clone();
+    center.y += 0.6;
+    const radius = ROCKET_RADIUS * TILE;
+
+    const light = this.acquireLight();
+    if (light) {
+      light.position.copy(center);
+      light.intensity = 60;
+      this.scene.add(light);
+      this.add(
+        {
+          objects: [light],
+          animate: (age, l) => {
+            if (light) light.intensity = Math.max(0, 60 * (1 - age / l));
+          },
+        },
+        0.8,
+      );
+    }
+
+    // Fireball: several times the size of the biggest tower shell.
+    for (let i = 0; i < 220; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 7 + Math.random() * 16;
+      this.fireSystem.emit({
+        position: center,
+        velocity: new THREE.Vector3(
+          Math.cos(angle) * speed * 0.7,
+          speed * 0.4 + 2 + Math.random() * 5,
+          Math.sin(angle) * speed * 0.7,
+        ),
+        life: 1.0 + Math.random() * 1.0,
+        size0: 5,
+        size1: 15,
+        color0: color(1, 0.9, 0.55),
+        color1: color(0.65, 0.16, 0.02),
+        alpha0: 1,
+        alpha1: 0,
+        drag: 2,
+        gravity: 3,
+      });
+    }
+
+    // Dust ring rolling out to the blast radius (drag 1.2 rolls it that far).
+    const ringCount = 110;
+    for (let i = 0; i < ringCount; i++) {
+      const angle = (i / ringCount) * Math.PI * 2 + Math.random() * 0.2;
+      const speed = radius * 1.5 * (0.8 + Math.random() * 0.4);
+      const p = new THREE.Vector3(
+        center.x + Math.cos(angle) * 0.5,
+        ground.y + 0.2,
+        center.z + Math.sin(angle) * 0.5,
+      );
+      this.smokeSystem.emit({
+        position: p,
+        velocity: new THREE.Vector3(
+          Math.cos(angle) * speed,
+          0.5 + Math.random() * 0.8,
+          Math.sin(angle) * speed,
+        ),
+        life: 1.6 + Math.random() * 1,
+        size0: 3,
+        size1: 10,
+        color0: color(0.5, 0.42, 0.3),
+        color1: color(0.32, 0.28, 0.22),
+        alpha0: 0.65,
+        alpha1: 0,
+        drag: 1.2,
+      });
+    }
+
+    // Tall smoke mushroom, lingering for about six seconds.
+    for (let i = 0; i < 110; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const spread = Math.random() * 3;
+      this.smokeSystem.emit({
+        position: new THREE.Vector3(
+          center.x + Math.cos(angle) * spread,
+          center.y,
+          center.z + Math.sin(angle) * spread,
+        ),
+        velocity: new THREE.Vector3(
+          Math.cos(angle) * (0.4 + Math.random() * 0.9),
+          7 + Math.random() * 8,
+          Math.sin(angle) * (0.4 + Math.random() * 0.9),
+        ),
+        life: 5 + Math.random() * 1.5,
+        size0: 4,
+        size1: 18,
+        color0: color(0.36, 0.34, 0.31),
+        color1: color(0.15, 0.14, 0.14),
+        alpha0: 0.75,
+        alpha1: 0,
+        drag: 0.5,
+      });
+    }
+
+    // Debris thrown up and out.
+    for (let i = 0; i < 70; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 8 + Math.random() * 10;
+      this.sparksSystem.emit({
+        position: center,
+        velocity: new THREE.Vector3(
+          Math.cos(angle) * speed * 0.7,
+          speed * (0.7 + Math.random() * 0.6),
+          Math.sin(angle) * speed * 0.7,
+        ),
+        life: 1 + Math.random() * 1,
+        size0: 0.25,
+        size1: 0.06,
+        color0: color(1, 0.95, 0.55),
+        color1: color(1, 0.45, 0.08),
+        alpha0: 1,
+        alpha1: 0,
+        gravity: 6,
+      });
+    }
+
+    // Scorch mark covering the whole blast. The ground is not flat, so the
+    // flat disc is lifted above the highest point it covers and never sinks in.
+    let high = ground.y;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      high = Math.max(high, groundHeight(center.x + Math.cos(a) * radius, center.z + Math.sin(a) * radius));
+    }
+    const scorchMat = fadeMat(SCORCH_COLOR, 0.7);
+    scorchMat.map = this.scorchTexture;
+    scorchMat.polygonOffset = true;
+    scorchMat.polygonOffsetFactor = -2;
+    scorchMat.polygonOffsetUnits = -2;
+    const scorch = new THREE.Mesh(CIRCLE_GEO, scorchMat);
+    scorch.rotation.x = -Math.PI / 2;
+    scorch.position.set(ground.x, high + 0.06, ground.z);
+    scorch.scale.setScalar(radius * 0.85);
+    this.scene.add(scorch);
+    this.add(
+      {
+        objects: [scorch],
+        animate: (age, l) => {
+          scorchMat.opacity = Math.max(0, 0.7 * (1 - age / l));
+        },
+      },
+      STRIKE_SCORCH_LIFE,
+    );
   }
 
   /**

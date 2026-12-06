@@ -209,6 +209,7 @@ describe('Game', () => {
       towersDestroyed: [],
       spawned: [],
       leaked: [],
+      strikes: [],
       waveCleared: null,
     });
     expect(game.buildTower('mg', 8, 8)).toBeNull();

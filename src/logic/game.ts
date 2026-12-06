@@ -14,6 +14,8 @@ import { createEnemy, enemyLane, isHeavy, moveEnemy } from './enemy';
 import type { Enemy } from './enemy';
 import { DEFAULT_MAP } from './map';
 import type { GameMap } from './map';
+import { ROCKET_RADIUS, StrikeSystem, strikeKills } from './strike';
+import type { StrikeEvent } from './strike';
 import type { TowerKind } from './types';
 import { buildWave, WaveSpawner } from './waves';
 
@@ -31,6 +33,8 @@ export interface GameEvents {
   towersDestroyed: TowerDestroyedEvent[];
   spawned: Enemy[];
   leaked: Enemy[];
+  /** V2 rocket launches and landings, in the order they happened. */
+  strikes: StrikeEvent[];
   /** The wave number that was just cleared, or null when nothing cleared. */
   waveCleared: number | null;
 }
@@ -93,6 +97,7 @@ function emptyEvents(): GameEvents {
     towersDestroyed: [],
     spawned: [],
     leaked: [],
+    strikes: [],
     waveCleared: null,
   };
 }
@@ -118,6 +123,8 @@ export class Game {
   private spawner: WaveSpawner | null = null;
   private hpMultiplier = 1;
   private nextId = 1;
+  /** The V2 super weapon: at most one rocket on the launcher at a time. */
+  private readonly strikeSystem = new StrikeSystem();
 
   constructor(map: GameMap = DEFAULT_MAP) {
     this.map = map;
@@ -146,8 +153,13 @@ export class Game {
     const step = Math.min(dt, MAX_STEP);
     this.time += step;
 
-    // Between waves nothing moves and no tower fires.
-    if (this.phase === 'building') return emptyEvents();
+    // Between waves nothing moves and no tower fires, but a rocket already in
+    // the air still lands: it just hits nothing.
+    if (this.phase === 'building') {
+      const events = emptyEvents();
+      this.collectStrikes(events, step);
+      return events;
+    }
 
     const events = emptyEvents();
 
@@ -186,7 +198,10 @@ export class Game {
     events.kills = kills;
     events.bazookaShots = bazookaShots;
 
-    // 3b. Enemies return fire; killed this tick they are already dead.
+    // 3b. Rockets in the air: report the launches and land the ones that arrived.
+    this.collectStrikes(events, step);
+
+    // 3c. Enemies return fire; killed this tick they are already dead.
     const { enemyShots, towersDestroyed } = updateEnemyAttacks(
       this.enemies,
       this.buildings,
@@ -216,9 +231,53 @@ export class Game {
     return events;
   }
 
+  /**
+   * Report the V2 rockets fired since the last call and kill everything the
+   * ones that landed catch inside their blast.
+   */
+  private collectStrikes(events: GameEvents, step: number): void {
+    const { launched, impacts } = this.strikeSystem.update(step);
+
+    for (const strike of launched) {
+      events.strikes.push({ x: strike.x, y: strike.y, phase: 'launch' });
+    }
+    for (const strike of impacts) {
+      events.strikes.push({ x: strike.x, y: strike.y, phase: 'impact' });
+      for (const kill of strikeKills(this.enemies, this.map, strike.x, strike.y, ROCKET_RADIUS)) {
+        this.wallet.earn(kill.reward);
+        this.score.add(kill.reward);
+        events.kills.push(kill);
+      }
+    }
+  }
+
   /** Building and upgrading are allowed while a game is in progress. */
   private get canManage(): boolean {
     return this.phase === 'building' || this.phase === 'wave';
+  }
+
+  /** True while a bought V2 rocket sits on the launcher, waiting to be fired. */
+  get rocketLoaded(): boolean {
+    return this.strikeSystem.loaded;
+  }
+
+  /**
+   * Buy one V2 rocket for ROCKET_COST points. False when one is already
+   * loaded, the wallet is short or the game is over.
+   */
+  buyRocket(): boolean {
+    if (!this.canManage) return false;
+    return this.strikeSystem.buy(this.wallet);
+  }
+
+  /**
+   * Fire the loaded rocket at tile (`x`, `y`), fractional tiles allowed. The
+   * rocket is spent now and lands ROCKET_FLIGHT_TIME seconds later. False when
+   * no rocket is loaded.
+   */
+  fireRocket(x: number, y: number): boolean {
+    if (!this.canManage) return false;
+    return this.strikeSystem.fire(x, y);
   }
 
   /** Buy a tower. Null when the phase, the spot or the wallet says no. */

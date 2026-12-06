@@ -2,11 +2,14 @@ import * as THREE from 'three';
 import type { GameMap } from '../logic/map';
 import type { Tower } from '../logic/buildings';
 import { TOWERS } from '../logic/data';
+import { ROCKET_RADIUS } from '../logic/strike';
 import type { Preview } from '../ui/buildController';
 import { TILE, tileToWorld } from './coords';
 
 const VALID_COLOR = 0x44ff44;
 const INVALID_COLOR = 0xff4444;
+/** Blast circle of the V2 rocket: the same red as an invalid tile. */
+const STRIKE_COLOR = 0xff3322;
 
 /**
  * The translucent tile highlight and range rings drawn while building or
@@ -17,10 +20,15 @@ export class BuildPreview {
   private readonly square: THREE.Mesh;
   private readonly previewRing: THREE.Mesh;
   private readonly selectionRing: THREE.Mesh;
+  /** Filled disc and outline of the V2 blast, scaled to the blast radius. */
+  private readonly strikeDisc: THREE.Mesh;
+  private readonly strikeRing: THREE.Mesh;
 
   private readonly squareMat: THREE.MeshBasicMaterial;
   private readonly previewRingMat: THREE.MeshBasicMaterial;
   private readonly selectionRingMat: THREE.MeshBasicMaterial;
+  private readonly strikeDiscMat: THREE.MeshBasicMaterial;
+  private readonly strikeRingMat: THREE.MeshBasicMaterial;
 
   constructor(scene: THREE.Scene) {
     // Flat square on the hovered tile.
@@ -71,6 +79,40 @@ export class BuildPreview {
     this.selectionRing.renderOrder = 10;
     this.selectionRing.visible = false;
     scene.add(this.selectionRing);
+
+    // V2 blast: a red disc on the ground plus the same thin ring, both scaled
+    // to ROCKET_RADIUS tiles while the player picks a target. Like the other
+    // overlays they ignore depth, so the bumps never hide them.
+    const discGeo = new THREE.CircleGeometry(1, 64);
+    this.strikeDiscMat = new THREE.MeshBasicMaterial({
+      color: STRIKE_COLOR,
+      transparent: true,
+      opacity: 0.18,
+      depthWrite: false,
+      depthTest: false,
+      side: THREE.DoubleSide,
+    });
+    this.strikeDisc = new THREE.Mesh(discGeo, this.strikeDiscMat);
+    this.strikeDisc.rotation.x = -Math.PI / 2;
+    this.strikeDisc.position.y = 0.09;
+    this.strikeDisc.renderOrder = 10;
+    this.strikeDisc.visible = false;
+    scene.add(this.strikeDisc);
+
+    this.strikeRingMat = new THREE.MeshBasicMaterial({
+      color: STRIKE_COLOR,
+      transparent: true,
+      opacity: 0.75,
+      depthWrite: false,
+      depthTest: false,
+      side: THREE.DoubleSide,
+    });
+    this.strikeRing = new THREE.Mesh(ringGeo, this.strikeRingMat);
+    this.strikeRing.rotation.x = -Math.PI / 2;
+    this.strikeRing.position.y = 0.11;
+    this.strikeRing.renderOrder = 10;
+    this.strikeRing.visible = false;
+    scene.add(this.strikeRing);
   }
 
   /** Show (or hide) the hover preview for the current tool. */
@@ -95,6 +137,27 @@ export class BuildPreview {
     } else {
       this.previewRing.visible = false;
     }
+  }
+
+  /**
+   * Show (or hide) the red blast circle of the loaded V2 rocket on `tile`,
+   * null when the player is not aiming. The circle is the blast radius, so it
+   * shows exactly what the rocket will kill.
+   */
+  showStrike(tile: { x: number; y: number } | null, map: GameMap): void {
+    if (!tile) {
+      this.strikeDisc.visible = false;
+      this.strikeRing.visible = false;
+      return;
+    }
+    const center = tileToWorld(tile.x, tile.y, map);
+    const radius = ROCKET_RADIUS * TILE;
+    this.strikeDisc.position.set(center.x, center.y + 0.09, center.z);
+    this.strikeDisc.scale.setScalar(radius);
+    this.strikeDisc.visible = true;
+    this.strikeRing.position.set(center.x, center.y + 0.11, center.z);
+    this.strikeRing.scale.setScalar(radius);
+    this.strikeRing.visible = true;
   }
 
   /** Show (or hide) the white range ring around the selected tower. */

@@ -14,6 +14,10 @@ import { Hud } from './ui/hud';
 import { PointerInput } from './ui/pointer';
 import type { Tile } from './ui/pointer';
 
+/** Camera shake of a V2 impact: offset in world units and its length. */
+const STRIKE_SHAKE_STRENGTH = 1.2;
+const STRIKE_SHAKE_TIME = 0.6;
+
 const canvasEl = document.querySelector<HTMLCanvasElement>('#game');
 if (!canvasEl) {
   throw new Error('Canvas element #game not found');
@@ -144,9 +148,10 @@ async function start(): Promise<void> {
       if (msg) hud.showMessage(msg);
     },
   );
-  // Right click cancels the active build tool (camera orbiting stays untouched).
+  // Right click cancels the V2 aim first, then the active build tool (camera
+  // orbiting stays untouched). A cancelled aim keeps the rocket.
   pointer.onCancel = () => {
-    if (controller.tool !== null) controller.cancel();
+    if (controller.strikeAiming || controller.tool !== null) controller.cancel();
   };
 
   window.addEventListener('keydown', (event) => {
@@ -178,6 +183,10 @@ async function start(): Promise<void> {
     // Remember this frame's deaths before syncing, so killed enemies play
     // their death animation as a corpse instead of vanishing.
     world.markKilled(events.kills.map((kill) => kill.enemyId));
+    // A V2 landing shakes the camera.
+    for (const strike of events.strikes) {
+      if (strike.phase === 'impact') rig.shake(STRIKE_SHAKE_STRENGTH, STRIKE_SHAKE_TIME);
+    }
     if (events.waveCleared !== null) {
       const bonus = WAVE_CLEAR_BONUS_BASE + 5 * events.waveCleared;
       hud.showMessage(`Wave ${events.waveCleared} cleared! +${bonus}`);
@@ -192,6 +201,7 @@ async function start(): Promise<void> {
     effects.update(dt);
     world.updateBillboards(camera);
     hud.update();
+    preview.showStrike(controller.strikeAiming ? hoverTile : null, game.map);
     preview.show(hoverTile ? controller.preview(hoverTile.x, hoverTile.y) : null, game.map);
     preview.showSelection(controller.selectedTower(), game.map);
     windUniforms.uTime.value = now / 1000;

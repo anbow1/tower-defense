@@ -2,6 +2,7 @@ import { repairCost } from '../logic/buildings';
 import type { Tower } from '../logic/buildings';
 import { BARBED_WIRE, TOWERS } from '../logic/data';
 import type { Game } from '../logic/game';
+import { ROCKET_COST } from '../logic/strike';
 import type { TowerKind } from '../logic/types';
 
 /** What the mouse is currently building: a tower kind, wire, or nothing. */
@@ -35,6 +36,9 @@ export class BuildController {
   tool: Tool = null;
   selectedTowerId: number | null = null;
 
+  /** True while the player is picking the spot for the loaded V2 rocket. */
+  strikeAiming = false;
+
   /** Tower whose sell is armed, waiting for a second confirmation. */
   pendingSellId: number | null = null;
   /** When `pendingSellId` was armed, in `now()` units (milliseconds). */
@@ -49,18 +53,42 @@ export class BuildController {
     this.now = now;
   }
 
-  /** Pick a tool for the mouse. Clears any tower selection. */
+  /** Pick a tool for the mouse. Clears any tower selection and the V2 aim. */
   selectTool(tool: Tool): void {
     this.tool = tool;
     this.selectedTowerId = null;
+    this.strikeAiming = false;
     this.clearPendingSell();
   }
 
-  /** Drop the current tool and selection. */
+  /** Drop the current tool, selection and V2 aim. The rocket stays loaded. */
   cancel(): void {
     this.tool = null;
     this.selectedTowerId = null;
+    this.strikeAiming = false;
     this.clearPendingSell();
+  }
+
+  /**
+   * Start picking a spot for the loaded V2 rocket. The next left click fires
+   * at that tile; Esc or a right click drops the aim and keeps the rocket.
+   * Returns a short HUD message.
+   */
+  beginStrikeAim(): string {
+    if (!this.game.rocketLoaded) return 'No rocket loaded';
+    this.strikeAiming = true;
+    this.tool = null;
+    this.selectedTowerId = null;
+    this.clearPendingSell();
+    return 'Pick a target for the V2';
+  }
+
+  /** Buy one V2 rocket. Returns a short HUD message. */
+  buyRocket(): string {
+    if (this.game.rocketLoaded) return 'Rocket already loaded';
+    if (!this.game.wallet.canAfford(ROCKET_COST)) return 'Not enough points';
+    if (!this.game.buyRocket()) return 'Not enough points';
+    return `V2 rocket loaded -${ROCKET_COST}`;
   }
 
   /** True while the selected tower's sell is armed and still within the window. */
@@ -125,6 +153,12 @@ export class BuildController {
    * several; without a tool the click selects or deselects a tower.
    */
   click(x: number, y: number): string {
+    // While aiming, the click is the V2 target and nothing else.
+    if (this.strikeAiming) {
+      this.strikeAiming = false;
+      if (!this.game.fireRocket(x, y)) return 'No rocket loaded';
+      return 'V2 rocket away!';
+    }
     if (this.tool === 'wire') {
       if (!this.game.buildings.canPlaceWire(x, y)) return 'Cannot build here';
       if (!this.game.wallet.canAfford(BARBED_WIRE.cost)) return 'Not enough points';
@@ -219,6 +253,8 @@ export class BuildController {
       case 'Digit7':
         this.selectTool('squad');
         return '';
+      case 'KeyV':
+        return this.beginStrikeAim();
       case 'Escape':
         this.cancel();
         return '';

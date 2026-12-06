@@ -121,6 +121,27 @@
   border-color: #b59a5b;
 }
 
+/* V2 rocket box, top left under the status bar (clear of the build bar) */
+.hud-strike {
+  position: absolute;
+  top: 52px;
+  left: 14px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid #6b4b32;
+  border-radius: 6px;
+  pointer-events: auto;
+}
+
+.hud-strike-state {
+  min-width: 88px;
+  font-size: 13px;
+  color: #e8c9a0;
+}
+
 /* Selected tower panel, right */
 .hud-panel {
   position: absolute;

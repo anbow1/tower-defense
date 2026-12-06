@@ -177,6 +177,7 @@ describe('Effects particles', () => {
       towersDestroyed: [],
       spawned: [],
       leaked: [],
+      strikes: [],
       waveCleared: null,
     };
   }
