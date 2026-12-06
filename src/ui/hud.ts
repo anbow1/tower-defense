@@ -1,0 +1,268 @@
+import './hud.css';
+import type { Tower } from '../logic/buildings';
+import { BARBED_WIRE, TOWERS } from '../logic/data';
+import { MAX_WAVES } from '../logic/game';
+import type { Game, GamePhase } from '../logic/game';
+import type { BuildController, Tool } from './buildController';
+
+/** Build bar entries in hotbar order, with short display names. */
+const BUILD_BAR: ReadonlyArray<{ tool: Exclude<Tool, null>; key: string; name: string; cost: number }> = [
+  { tool: 'mg', key: '1', name: 'MG nest', cost: TOWERS.mg.levels[0].cost },
+  { tool: 'mortar', key: '2', name: 'Mortar', cost: TOWERS.mortar.levels[0].cost },
+  { tool: 'atGun', key: '3', name: 'AT gun', cost: TOWERS.atGun.levels[0].cost },
+  { tool: 'howitzer', key: '4', name: 'Howitzer', cost: TOWERS.howitzer.levels[0].cost },
+  { tool: 'wire', key: '5', name: 'Barbed wire', cost: BARBED_WIRE.cost },
+];
+
+const PHASE_TEXT: Record<GamePhase, string> = {
+  building: 'Build phase - press Space',
+  wave: 'Wave in progress',
+  won: '',
+  lost: '',
+};
+
+const HELP_TEXT =
+  'WASD: move  Q/E: rotate  Right mouse: orbit  Shift+drag / middle mouse: pan  ' +
+  'Wheel: zoom  Space: next wave  1-5: build  U: upgrade  X: sell  Esc: cancel';
+
+/** How long a transient message stays on screen, in milliseconds. */
+const MESSAGE_MS = 2500;
+
+/** Lives at or below which the counter turns red. */
+const LOW_LIVES = 5;
+
+/**
+ * The whole interface: stats, build bar, tower panel, messages and the
+ * end-of-game overlay. Built once in the constructor; `update()` is called
+ * every frame but only touches the DOM when a value actually changed.
+ */
+export class Hud {
+  private readonly game: Game;
+  private readonly controller: BuildController;
+
+  // Top bar value spans.
+  private readonly pointsValue: HTMLElement;
+  private readonly scoreValue: HTMLElement;
+  private readonly livesValue: HTMLElement;
+  private readonly waveValue: HTMLElement;
+  private readonly phaseEl: HTMLElement;
+
+  private readonly messageEl: HTMLElement;
+  private messageTimer: number | null = null;
+
+  private readonly buildButtons = new Map<Exclude<Tool, null>, HTMLButtonElement>();
+  private readonly nextWaveButton: HTMLButtonElement;
+
+  // Selected tower panel.
+  private readonly panel: HTMLElement;
+  private readonly panelName: HTMLElement;
+  private readonly panelLevel: HTMLElement;
+  private readonly panelKills: HTMLElement;
+  private readonly upgradeButton: HTMLButtonElement;
+  private readonly sellButton: HTMLButtonElement;
+  private lastPanelKey = '';
+
+  // End overlay.
+  private readonly overlay: HTMLElement;
+  private readonly overlayTitle: HTMLElement;
+  private readonly overlayScore: HTMLElement;
+
+  // Cached values so update() stays cheap.
+  private lastPoints = -1;
+  private lastScore = -1;
+  private lastLives = -1;
+  private lastWave = -1;
+  private lastPhase: GamePhase | '' = '';
+  private lastNextEnabled = false;
+
+  constructor(root: HTMLElement, game: Game, controller: BuildController) {
+    this.game = game;
+    this.controller = controller;
+
+    // Top bar.
+    const top = this.make('div', 'hud-top', root);
+    this.pointsValue = this.stat(top, 'Points', 'hud-points');
+    this.scoreValue = this.stat(top, 'Score');
+    this.livesValue = this.stat(top, 'Lives', 'hud-lives');
+    this.waveValue = this.stat(top, 'Wave');
+    this.phaseEl = this.make('div', 'hud-phase', top);
+
+    // Transient message.
+    this.messageEl = this.make('div', 'hud-message hidden', root);
+
+    // Build bar.
+    const bar = this.make('div', 'hud-buildbar', root);
+    for (const item of BUILD_BAR) {
+      const button = this.make('button', '', bar, `${item.key} ${item.name} ${item.cost}`);
+      button.title = `${item.name} (${item.key})`;
+      button.addEventListener('click', () => {
+        if (this.controller.tool === item.tool) this.controller.cancel();
+        else this.controller.selectTool(item.tool);
+      });
+      this.buildButtons.set(item.tool, button);
+    }
+    this.nextWaveButton = this.make('button', 'hud-nextwave', bar, 'Next wave');
+    this.nextWaveButton.addEventListener('click', () => {
+      const msg = this.controller.handleKey('Space');
+      if (msg) this.showMessage(msg);
+    });
+
+    // Selected tower panel.
+    this.panel = this.make('div', 'hud-panel hidden', root);
+    this.panelName = this.make('h3', '', this.panel);
+    this.panelLevel = this.make('div', 'hud-panel-row', this.panel);
+    this.panelKills = this.make('div', 'hud-panel-row', this.panel);
+    this.upgradeButton = this.make('button', '', this.panel);
+    this.sellButton = this.make('button', '', this.panel);
+    this.upgradeButton.addEventListener('click', () => {
+      const msg = this.controller.upgradeSelected();
+      if (msg) this.showMessage(msg);
+    });
+    this.sellButton.addEventListener('click', () => {
+      const msg = this.controller.sellSelected();
+      if (msg) this.showMessage(msg);
+    });
+
+    // Help line, bottom left.
+    this.make('div', 'hud-help', root, HELP_TEXT);
+
+    // End-of-game overlay.
+    this.overlay = this.make('div', 'hud-overlay hidden', root);
+    this.overlayTitle = this.make('h1', '', this.overlay);
+    this.overlayScore = this.make('p', '', this.overlay);
+    const again = this.make('button', '', this.overlay, 'Play again');
+    again.addEventListener('click', () => window.location.reload());
+
+    // Paint the initial state right away.
+    this.update();
+  }
+
+  /** Show a message at the center top for 2.5 seconds. '' hides it. */
+  showMessage(text: string): void {
+    if (this.messageTimer !== null) {
+      clearTimeout(this.messageTimer);
+      this.messageTimer = null;
+    }
+    if (!text) {
+      this.messageEl.classList.add('hidden');
+      return;
+    }
+    this.messageEl.textContent = text;
+    this.messageEl.classList.remove('hidden');
+    this.messageTimer = window.setTimeout(() => {
+      this.messageEl.classList.add('hidden');
+      this.messageTimer = null;
+    }, MESSAGE_MS);
+  }
+
+  /** Refresh the HUD. Called every frame; only changed values touch the DOM. */
+  update(): void {
+    const { game } = this;
+
+    if (game.wallet.points !== this.lastPoints) {
+      this.lastPoints = game.wallet.points;
+      this.pointsValue.textContent = String(game.wallet.points);
+    }
+    if (game.score.total !== this.lastScore) {
+      this.lastScore = game.score.total;
+      this.scoreValue.textContent = String(game.score.total);
+    }
+    if (game.lives !== this.lastLives) {
+      this.lastLives = game.lives;
+      this.livesValue.textContent = String(game.lives);
+      this.livesValue.classList.toggle('low', game.lives <= LOW_LIVES);
+    }
+    if (game.wave !== this.lastWave) {
+      this.lastWave = game.wave;
+      this.waveValue.textContent = `${game.wave} / ${MAX_WAVES}`;
+    }
+    if (game.phase !== this.lastPhase) {
+      this.lastPhase = game.phase;
+      this.phaseEl.textContent = PHASE_TEXT[game.phase];
+      if (game.phase === 'won' || game.phase === 'lost') {
+        this.overlayTitle.textContent =
+          game.phase === 'won' ? 'Victory! The line held.' : 'The line is broken.';
+        this.overlayScore.textContent = `Final score: ${game.score.total}`;
+        this.overlay.classList.remove('hidden');
+      }
+    }
+
+    // Build buttons: active tool highlighted, unaffordable greyed out.
+    for (const item of BUILD_BAR) {
+      const button = this.buildButtons.get(item.tool);
+      if (!button) continue;
+      const active = this.controller.tool === item.tool;
+      if (button.classList.contains('active') !== active) {
+        button.classList.toggle('active', active);
+      }
+      const affordable = game.wallet.canAfford(item.cost);
+      if (button.classList.contains('disabled') === affordable) {
+        button.classList.toggle('disabled', !affordable);
+      }
+    }
+
+    // Next wave button only works in the building phase.
+    const nextEnabled = game.phase === 'building';
+    if (nextEnabled !== this.lastNextEnabled) {
+      this.lastNextEnabled = nextEnabled;
+      this.nextWaveButton.disabled = !nextEnabled;
+    }
+
+    // Selected tower panel.
+    const tower = this.controller.selectedTower();
+    const key = tower ? `${tower.id}:${tower.level}:${tower.kills}` : '';
+    if (key !== this.lastPanelKey) {
+      this.lastPanelKey = key;
+      this.updatePanel(tower);
+    }
+  }
+
+  private updatePanel(tower: Tower | undefined): void {
+    if (!tower) {
+      this.panel.classList.add('hidden');
+      return;
+    }
+    this.panel.classList.remove('hidden');
+    this.panelName.textContent = TOWERS[tower.kind].name;
+    this.panelLevel.textContent = `Level ${tower.level + 1}`;
+    this.panelKills.textContent = `Kills: ${tower.kills}`;
+
+    const cost = this.game.buildings.upgradeCost(tower);
+    if (cost === null) {
+      this.upgradeButton.classList.add('hidden');
+    } else {
+      this.upgradeButton.classList.remove('hidden');
+      this.upgradeButton.textContent = `Upgrade (U) - ${cost}`;
+    }
+    this.sellButton.textContent = `Sell (X) +${this.game.buildings.sellValue(tower)}`;
+  }
+
+  /** Create an element, set class and text, append it to `parent`. */
+  private make<K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    className: string,
+    parent: HTMLElement,
+    text?: string,
+  ): HTMLElementTagNameMap[K] {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined) el.textContent = text;
+    parent.appendChild(el);
+    return el;
+  }
+
+  /** A top-bar stat: muted label plus a value span. Returns the value span. */
+  private stat(parent: HTMLElement, label: string, extraClass = ''): HTMLElement {
+    const div = document.createElement('div');
+    div.className = extraClass ? `hud-stat ${extraClass}` : 'hud-stat';
+    const labelEl = document.createElement('span');
+    labelEl.className = 'hud-label';
+    labelEl.textContent = label;
+    const value = document.createElement('span');
+    value.className = 'hud-value';
+    value.textContent = '-';
+    div.append(labelEl, value);
+    parent.appendChild(div);
+    return value;
+  }
+}

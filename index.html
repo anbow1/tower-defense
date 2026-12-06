@@ -14,22 +14,11 @@
         width: 100vw;
         height: 100vh;
       }
-      #hud {
-        position: absolute;
-        top: 0;
-        left: 0;
-        padding: 6px 10px;
-        color: #fff;
-        background: rgba(0, 0, 0, 0.5);
-        font: 14px system-ui, sans-serif;
-        pointer-events: none;
-        user-select: none;
-      }
     </style>
   </head>
   <body>
     <canvas id="game"></canvas>
-    <div id="hud">WASD: move&nbsp; Q/E: rotate&nbsp; Right mouse: orbit&nbsp; Shift+drag / middle mouse: pan&nbsp; Wheel: zoom&nbsp; Space: next wave</div>
+    <div id="hud"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

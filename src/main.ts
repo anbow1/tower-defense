@@ -1,9 +1,14 @@
 import * as THREE from 'three';
-import { Game, MAX_STEP } from './logic/game';
+import { Game, MAX_STEP, WAVE_CLEAR_BONUS_BASE } from './logic/game';
 import { World } from './render/world';
 import { TILE } from './render/coords';
 import { CameraRig } from './render/cameraRig';
 import { CameraControls } from './render/cameraControls';
+import { BuildPreview } from './render/buildPreview';
+import { BuildController } from './ui/buildController';
+import { Hud } from './ui/hud';
+import { PointerInput } from './ui/pointer';
+import type { Tile } from './ui/pointer';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#game');
 if (!canvas) {
@@ -63,12 +68,37 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// Temporary debug controls: Space starts the next wave.
+// Building, HUD and mouse input.
+const controller = new BuildController(game);
+const hudRoot = document.getElementById('hud');
+if (!hudRoot) {
+  throw new Error('HUD element #hud not found');
+}
+const hud = new Hud(hudRoot, game, controller);
+const preview = new BuildPreview(scene);
+
+let hoverTile: Tile | null = null;
+const pointer = new PointerInput(
+  canvas,
+  camera,
+  game.map,
+  (tile) => {
+    hoverTile = tile;
+  },
+  (tile) => {
+    const msg = controller.click(tile.x, tile.y);
+    if (msg) hud.showMessage(msg);
+  },
+);
+// Right click cancels the active build tool (camera orbiting stays untouched).
+pointer.onCancel = () => {
+  if (controller.tool !== null) controller.cancel();
+};
+
 window.addEventListener('keydown', (event) => {
-  if (event.code === 'Space') {
-    event.preventDefault();
-    game.startNextWave();
-  }
+  if (event.code === 'Space') event.preventDefault();
+  const msg = controller.handleKey(event.code);
+  if (msg) hud.showMessage(msg);
 });
 
 // Exposed for debugging in the browser console.
@@ -79,10 +109,17 @@ function animate(now: number): void {
   requestAnimationFrame(animate);
   const dt = Math.min((now - last) / 1000, MAX_STEP);
   last = now;
-  game.update(dt);
+  const events = game.update(dt);
+  if (events.waveCleared !== null) {
+    const bonus = WAVE_CLEAR_BONUS_BASE + 5 * events.waveCleared;
+    hud.showMessage(`Wave ${events.waveCleared} cleared! +${bonus}`);
+  }
   controls.update(dt);
   rig.apply(camera);
   world.sync();
+  hud.update();
+  preview.show(hoverTile ? controller.preview(hoverTile.x, hoverTile.y) : null, game.map);
+  preview.showSelection(controller.selectedTower(), game.map);
   renderer.render(scene, camera);
 }
 requestAnimationFrame(animate);

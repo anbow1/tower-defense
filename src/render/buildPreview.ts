@@ -1,0 +1,105 @@
+import * as THREE from 'three';
+import type { GameMap } from '../logic/map';
+import type { Tower } from '../logic/buildings';
+import { TOWERS } from '../logic/data';
+import type { Preview } from '../ui/buildController';
+import { TILE, tileToWorld } from './coords';
+
+const VALID_COLOR = 0x44ff44;
+const INVALID_COLOR = 0xff4444;
+
+/**
+ * The translucent tile highlight and range rings drawn while building or
+ * while a tower is selected. Objects are created once and only toggled
+ * visible, never re-created per frame.
+ */
+export class BuildPreview {
+  private readonly square: THREE.Mesh;
+  private readonly previewRing: THREE.Mesh;
+  private readonly selectionRing: THREE.Mesh;
+
+  private readonly squareMat: THREE.MeshBasicMaterial;
+  private readonly previewRingMat: THREE.MeshBasicMaterial;
+  private readonly selectionRingMat: THREE.MeshBasicMaterial;
+
+  constructor(scene: THREE.Scene) {
+    // Flat square on the hovered tile.
+    const squareGeo = new THREE.PlaneGeometry(TILE * 0.95, TILE * 0.95);
+    this.squareMat = new THREE.MeshBasicMaterial({
+      color: VALID_COLOR,
+      transparent: true,
+      opacity: 0.4,
+      depthWrite: false,
+    });
+    this.square = new THREE.Mesh(squareGeo, this.squareMat);
+    this.square.rotation.x = -Math.PI / 2;
+    this.square.position.y = 0.05;
+    this.square.visible = false;
+    scene.add(this.square);
+
+    // Thin unit ring scaled to the range radius.
+    const ringGeo = new THREE.RingGeometry(0.97, 1, 64);
+    this.previewRingMat = new THREE.MeshBasicMaterial({
+      color: VALID_COLOR,
+      transparent: true,
+      opacity: 0.4,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.previewRing = new THREE.Mesh(ringGeo, this.previewRingMat);
+    this.previewRing.rotation.x = -Math.PI / 2;
+    this.previewRing.position.y = 0.06;
+    this.previewRing.visible = false;
+    scene.add(this.previewRing);
+
+    this.selectionRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.3,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.selectionRing = new THREE.Mesh(ringGeo, this.selectionRingMat);
+    this.selectionRing.rotation.x = -Math.PI / 2;
+    this.selectionRing.position.y = 0.06;
+    this.selectionRing.visible = false;
+    scene.add(this.selectionRing);
+  }
+
+  /** Show (or hide) the hover preview for the current tool. */
+  show(preview: Preview | null, map: GameMap): void {
+    if (!preview) {
+      this.square.visible = false;
+      this.previewRing.visible = false;
+      return;
+    }
+    const center = tileToWorld(preview.x, preview.y, map);
+    const color = preview.valid ? VALID_COLOR : INVALID_COLOR;
+    this.squareMat.color.setHex(color);
+    this.previewRingMat.color.setHex(color);
+    this.square.position.set(center.x, 0.05, center.z);
+    this.square.visible = true;
+
+    if (preview.range > 0) {
+      const radius = preview.range * TILE;
+      this.previewRing.position.set(center.x, 0.06, center.z);
+      this.previewRing.scale.setScalar(radius);
+      this.previewRing.visible = true;
+    } else {
+      this.previewRing.visible = false;
+    }
+  }
+
+  /** Show (or hide) the white range ring around the selected tower. */
+  showSelection(tower: Tower | undefined, map: GameMap): void {
+    if (!tower) {
+      this.selectionRing.visible = false;
+      return;
+    }
+    const range = TOWERS[tower.kind].levels[tower.level].range;
+    const center = tileToWorld(tower.x, tower.y, map);
+    this.selectionRing.position.set(center.x, 0.06, center.z);
+    this.selectionRing.scale.setScalar(range * TILE);
+    this.selectionRing.visible = true;
+  }
+}
