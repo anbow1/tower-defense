@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { Game, MAX_STEP } from './logic/game';
+import { World } from './render/world';
+import { TILE } from './render/coords';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#game');
 if (!canvas) {
@@ -8,31 +11,43 @@ if (!canvas) {
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x87ceeb); // sky blue
+scene.fog = new THREE.Fog(0x87ceeb, 70, 160);
 
-const ground = new THREE.Mesh(
-  new THREE.PlaneGeometry(200, 200),
-  new THREE.MeshStandardMaterial({ color: 0x4a7c2f }),
-);
-ground.rotation.x = -Math.PI / 2;
-scene.add(ground);
+const game = new Game();
+const world = new World(scene, game);
 
 const hemiLight = new THREE.HemisphereLight(0xb1e1ff, 0x5c7a3d, 0.9);
 scene.add(hemiLight);
 
-const dirLight = new THREE.DirectionalLight(0xffffff, 1.6);
-dirLight.position.set(20, 40, 20);
-scene.add(dirLight);
+const sun = new THREE.DirectionalLight(0xfff2d9, 1.6);
+sun.position.set(30, 45, 20);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+// Orthographic shadow camera wide enough to cover the whole map.
+const span = Math.max(game.map.width, game.map.height) * TILE;
+sun.shadow.camera.left = -span;
+sun.shadow.camera.right = span;
+sun.shadow.camera.top = span;
+sun.shadow.camera.bottom = -span;
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 150;
+sun.shadow.camera.updateProjectionMatrix();
+scene.add(sun);
+scene.add(sun.target);
 
 const camera = new THREE.PerspectiveCamera(
-  60,
+  55,
   window.innerWidth / window.innerHeight,
   0.1,
-  1000,
+  500,
 );
-camera.position.set(0, 25, 35);
+// Fixed for now; camera controls come in a later task.
+camera.position.set(0, 30, 28);
 camera.lookAt(0, 0, 0);
 
 window.addEventListener('resize', () => {
@@ -41,8 +56,24 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-function animate(): void {
+// Temporary debug controls: Space starts the next wave.
+window.addEventListener('keydown', (event) => {
+  if (event.code === 'Space') {
+    event.preventDefault();
+    game.startNextWave();
+  }
+});
+
+// Exposed for debugging in the browser console.
+(window as unknown as { game: Game }).game = game;
+
+let last = performance.now();
+function animate(now: number): void {
   requestAnimationFrame(animate);
+  const dt = Math.min((now - last) / 1000, MAX_STEP);
+  last = now;
+  game.update(dt);
+  world.sync();
   renderer.render(scene, camera);
 }
-animate();
+requestAnimationFrame(animate);

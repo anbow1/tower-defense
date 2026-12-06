@@ -1,0 +1,269 @@
+import * as THREE from 'three';
+import type { Game } from '../logic/game';
+import { enemyPosition } from '../logic/enemy';
+import { pathTiles } from '../logic/map';
+import type { GameMap } from '../logic/map';
+import { TILE, headingAt, tileToWorld } from './coords';
+import { createEnemyPlaceholder, createTowerPlaceholder, createWirePlaceholder } from './placeholders';
+import { diffIds } from './sync';
+
+// Shared geometries and materials, created once for the whole game.
+const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
+const UNIT_CYL = new THREE.CylinderGeometry(1, 1, 1, 10);
+const CONE = new THREE.ConeGeometry(1, 1, 8);
+
+const MAT = {
+  ground: new THREE.MeshStandardMaterial({ color: 0x4f6b32, roughness: 1 }),
+  path: new THREE.MeshStandardMaterial({ color: 0x6b5434, roughness: 1 }),
+  trunk: new THREE.MeshStandardMaterial({ color: 0x5a4632, roughness: 1 }),
+  leaf: new THREE.MeshStandardMaterial({ color: 0x2f5d2f, roughness: 1 }),
+  sandbag: new THREE.MeshStandardMaterial({ color: 0x8f7f55, roughness: 1 }),
+  pole: new THREE.MeshStandardMaterial({ color: 0x6e6e6e, roughness: 0.6, metalness: 0.4 }),
+  flag: new THREE.MeshStandardMaterial({ color: 0x4b5320, roughness: 0.9, side: THREE.DoubleSide }),
+  spawn: new THREE.MeshStandardMaterial({ color: 0x8b2f2f, roughness: 0.8 }),
+};
+
+/** Deterministic little LCG so the tree layout is the same every run. */
+function makeRandom(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function mesh(
+  geo: THREE.BufferGeometry,
+  material: THREE.Material,
+  sx: number,
+  sy: number,
+  sz: number,
+  x: number,
+  y: number,
+  z: number,
+  receive = false,
+): THREE.Mesh {
+  const m = new THREE.Mesh(geo, material);
+  m.scale.set(sx, sy, sz);
+  m.position.set(x, y, z);
+  m.castShadow = !receive;
+  m.receiveShadow = receive;
+  return m;
+}
+
+interface TowerEntry {
+  object: THREE.Group;
+  level: number;
+}
+
+/**
+ * Owns every three.js object that mirrors the game state: the static map plus
+ * the live enemies, towers and wires. `sync()` is called once per frame.
+ */
+export class World {
+  private readonly scene: THREE.Scene;
+  private readonly game: Game;
+  private readonly map: GameMap;
+  private readonly pathSet: Set<string>;
+
+  private readonly enemies = new Map<number, THREE.Group>();
+  private readonly towers = new Map<number, TowerEntry>();
+  private readonly wires = new Map<number, THREE.Group>();
+
+  constructor(scene: THREE.Scene, game: Game) {
+    this.scene = scene;
+    this.game = game;
+    this.map = game.map;
+    this.pathSet = pathTiles(this.map);
+    this.buildStatic();
+  }
+
+  /** World position of the center of tile (x, y). */
+  tileCenter(x: number, y: number): THREE.Vector3 {
+    return tileToWorld(x, y, this.map);
+  }
+
+  // -------------------------------------------------------------------------
+  // Static map
+  // -------------------------------------------------------------------------
+
+  private buildStatic(): void {
+    const { map } = this;
+
+    const ground = mesh(UNIT_BOX, MAT.ground, map.width * TILE, 0.02, map.height * TILE, 0, -0.01, 0, true);
+    this.scene.add(ground);
+
+    for (const key of this.pathSet) {
+      const [x, y] = key.split(',').map(Number);
+      const c = this.tileCenter(x, y);
+      this.scene.add(mesh(UNIT_BOX, MAT.path, TILE, 0.02, TILE, c.x, 0.01, c.z, true));
+    }
+
+    this.buildSpawnMarker();
+    this.buildBaseMarker();
+    this.buildTrees();
+  }
+
+  private buildSpawnMarker(): void {
+    const first = this.map.path[0];
+    if (!first) return;
+    const c = this.tileCenter(first.x, first.y);
+    const g = new THREE.Group();
+    g.position.copy(c);
+    g.add(mesh(UNIT_CYL, MAT.spawn, 0.08, 1.0, 0.08, 0, 0.5, 0));
+    g.add(mesh(UNIT_BOX, MAT.spawn, 0.22, 0.22, 0.22, 0, 1.1, 0));
+    this.scene.add(g);
+  }
+
+  private buildBaseMarker(): void {
+    const last = this.map.path[this.map.path.length - 1];
+    if (!last) return;
+    const c = this.tileCenter(last.x, last.y);
+    const g = new THREE.Group();
+    g.position.copy(c);
+    // Stack of sandbag boxes.
+    g.add(mesh(UNIT_BOX, MAT.sandbag, 1.0, 0.28, 1.0, 0, 0.14, 0));
+    const mid = mesh(UNIT_BOX, MAT.sandbag, 0.8, 0.28, 0.8, 0, 0.42, 0);
+    mid.rotation.y = 0.5;
+    g.add(mid);
+    const top = mesh(UNIT_BOX, MAT.sandbag, 0.6, 0.24, 0.6, 0, 0.68, 0);
+    top.rotation.y = -0.3;
+    g.add(top);
+    // Flag pole with a small olive flag.
+    g.add(mesh(UNIT_CYL, MAT.pole, 0.035, 2.2, 0.035, 0.55, 1.1, 0.55));
+    g.add(mesh(UNIT_BOX, MAT.flag, 0.45, 0.28, 0.03, 0.55 + 0.24, 2.0, 0.55));
+    this.scene.add(g);
+  }
+
+  private buildTrees(): void {
+    const rand = makeRandom(0x5eed1234);
+
+    // Candidate tiles: at least one tile away from any path tile.
+    const candidates: Array<[number, number]> = [];
+    for (let x = 0; x < this.map.width; x++) {
+      for (let y = 0; y < this.map.height; y++) {
+        let nearPath = false;
+        for (let dx = -1; dx <= 1 && !nearPath; dx++) {
+          for (let dy = -1; dy <= 1 && !nearPath; dy++) {
+            if (this.pathSet.has(`${x + dx},${y + dy}`)) nearPath = true;
+          }
+        }
+        if (!nearPath) candidates.push([x, y]);
+      }
+    }
+    // Fisher-Yates shuffle, then take up to 40.
+    for (let i = candidates.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+    }
+
+    for (const [x, y] of candidates.slice(0, 40)) {
+      const c = this.tileCenter(x, y);
+      const tree = new THREE.Group();
+      tree.add(mesh(UNIT_CYL, MAT.trunk, 0.13, 0.5, 0.13, 0, 0.25, 0));
+      tree.add(mesh(CONE, MAT.leaf, 0.55, 1.3, 0.55, 0, 1.1, 0));
+      tree.position.set(c.x + (rand() - 0.5) * 0.6, 0, c.z + (rand() - 0.5) * 0.6);
+      tree.rotation.y = rand() * Math.PI * 2;
+      tree.scale.setScalar(0.8 + rand() * 0.5);
+      this.scene.add(tree);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Live entities
+  // -------------------------------------------------------------------------
+
+  /** Call once per frame after `game.update` to mirror the game state. */
+  sync(): void {
+    this.syncEnemies();
+    this.syncTowers();
+    this.syncWires();
+  }
+
+  private syncEnemies(): void {
+    const current = this.game.enemies;
+    const { added, removed } = diffIds(
+      this.enemies.keys(),
+      current.map((e) => e.id),
+    );
+    for (const id of removed) {
+      const obj = this.enemies.get(id);
+      if (obj) this.scene.remove(obj);
+      this.enemies.delete(id);
+    }
+    for (const id of added) {
+      const enemy = current.find((e) => e.id === id);
+      if (!enemy) continue;
+      const obj = createEnemyPlaceholder(enemy.kind);
+      this.scene.add(obj);
+      this.enemies.set(id, obj);
+    }
+    for (const enemy of current) {
+      const obj = this.enemies.get(enemy.id);
+      if (!obj) continue;
+      const pos = enemyPosition(enemy, this.map);
+      const w = tileToWorld(pos.x, pos.y, this.map);
+      obj.position.copy(w);
+      obj.rotation.y = headingAt(this.map, enemy.distance);
+    }
+  }
+
+  private syncTowers(): void {
+    const current = this.game.buildings.towers;
+    const { added, removed } = diffIds(
+      this.towers.keys(),
+      current.map((t) => t.id),
+    );
+    for (const id of removed) {
+      const entry = this.towers.get(id);
+      if (entry) this.scene.remove(entry.object);
+      this.towers.delete(id);
+    }
+    for (const tower of current) {
+      let entry = this.towers.get(tower.id);
+      if (!entry) {
+        const object = createTowerPlaceholder(tower.kind, tower.level);
+        this.scene.add(object);
+        entry = { object, level: tower.level };
+        this.towers.set(tower.id, entry);
+      } else if (entry.level !== tower.level) {
+        // Level changed: swap in a model with the new rank markers.
+        this.scene.remove(entry.object);
+        entry.object = createTowerPlaceholder(tower.kind, tower.level);
+        entry.level = tower.level;
+        this.scene.add(entry.object);
+      }
+      const c = this.tileCenter(tower.x, tower.y);
+      entry.object.position.copy(c);
+    }
+  }
+
+  private syncWires(): void {
+    const current = this.game.buildings.wires;
+    const { added, removed } = diffIds(
+      this.wires.keys(),
+      current.map((w) => w.id),
+    );
+    for (const id of removed) {
+      const obj = this.wires.get(id);
+      if (obj) this.scene.remove(obj);
+      this.wires.delete(id);
+    }
+    for (const wire of current) {
+      let obj = this.wires.get(wire.id);
+      if (!obj) {
+        obj = createWirePlaceholder();
+        this.scene.add(obj);
+        this.wires.set(wire.id, obj);
+      }
+      const c = this.tileCenter(wire.x, wire.y);
+      obj.position.copy(c);
+      obj.rotation.y = this.isVerticalPath(wire.x, wire.y) ? Math.PI / 2 : 0;
+    }
+  }
+
+  /** True when the path runs north-south through tile (x, y). */
+  private isVerticalPath(x: number, y: number): boolean {
+    return this.pathSet.has(`${x},${y - 1}`) || this.pathSet.has(`${x},${y + 1}`);
+  }
+}
