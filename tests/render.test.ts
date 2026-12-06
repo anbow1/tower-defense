@@ -10,7 +10,8 @@ import {
   createEnemyPlaceholder,
   createTowerPlaceholder,
 } from '../src/render/placeholders';
-import { World, laneOffset, wallTransform } from '../src/render/world';
+import { World, laneOffset, wallTransform, nearestOnRoute } from '../src/render/world';
+import { ROAD_HALF_WIDTH } from '../src/render/terrain';
 
 const ENEMY_KINDS = Object.keys(ENEMIES) as EnemyKind[];
 const TANK_KINDS: EnemyKind[] = ['lightTank', 'mediumTank', 'tiger', 'kingTiger', 'maus'];
@@ -95,6 +96,38 @@ describe('wallTransform', () => {
       tileY: 5,
       rotationY: Math.PI / 2,
     });
+  });
+});
+
+describe('nearestOnRoute', () => {
+  // An L: along +x to (10, 0), then along +y to (10, 10).
+  const L = [
+    { x: 0, y: 0 },
+    { x: 10, y: 0 },
+    { x: 10, y: 10 },
+  ];
+
+  it('projects onto the segment the point is closest to', () => {
+    const first = nearestOnRoute(L, 4, -3);
+    expect(first.point).toEqual({ x: 4, y: 0 });
+    expect(first.dir).toEqual({ x: 1, y: 0 });
+  });
+
+  it('picks the other leg once past the corner', () => {
+    const second = nearestOnRoute(L, 12, 4);
+    expect(second.point).toEqual({ x: 10, y: 4 });
+    expect(second.dir).toEqual({ x: 0, y: 1 });
+  });
+
+  it('clamps to the end of the polyline', () => {
+    const past = nearestOnRoute(L, 3, 14);
+    expect(past.point).toEqual({ x: 10, y: 10 });
+    expect(past.dir).toEqual({ x: 0, y: 1 });
+  });
+
+  it('answers with the query point for an empty polyline', () => {
+    const empty = nearestOnRoute([], 2, 5);
+    expect(empty.point).toEqual({ x: 2, y: 5 });
   });
 });
 
@@ -251,5 +284,26 @@ describe('World', () => {
       const m = (o as THREE.Mesh).material;
       if (m && !Array.isArray(m)) expect(originalMats.has(m)).toBe(true);
     });
+  });
+
+  it('stretches a wire across the whole road on a straight path tile', () => {
+    const scene = new THREE.Scene();
+    const game = new Game();
+    const world = new World(scene, game);
+    const wire = game.buildWire(3, 3);
+    expect(wire).not.toBeNull();
+    world.sync();
+
+    const obj = scene.children.find((c) => c.name === 'wire');
+    expect(obj).toBeDefined();
+    // Tile (3, 3) lies on the straight run from (0, 3) to (6, 3), so the road
+    // runs along world X and the wire has to cover world Z.
+    expect(obj!.rotation.y).toBeCloseTo(0);
+    const size = new THREE.Box3().setFromObject(obj!).getSize(new THREE.Vector3());
+    expect(size.z).toBeGreaterThanOrEqual(2 * ROAD_HALF_WIDTH);
+    // And it stands on the road centre, not off to one side.
+    const mid = tileToWorld(3, 3, DEFAULT_MAP);
+    expect(obj!.position.x).toBeCloseTo(mid.x);
+    expect(obj!.position.z).toBeCloseTo(mid.z);
   });
 });

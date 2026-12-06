@@ -47,7 +47,7 @@ interface WorldPoint {
  * Half width of the flat dirt corridor, in world units. The mask fades out to
  * ROAD_MASK_OUT, so the road reads wider than its flat part.
  */
-const ROAD_HALF_WIDTH = 2.25;
+export const ROAD_HALF_WIDTH = 2.25;
 const ROAD_MASK_OUT = 4.0;
 
 /** A flat area: terrain around (x, z) is levelled to the height at its centre. */

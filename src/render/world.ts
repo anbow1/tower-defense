@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import type { Game } from '../logic/game';
 import { ENEMIES } from '../logic/data';
 import { enemyLane, enemyPosition } from '../logic/enemy';
-import { pathTiles } from '../logic/map';
+import { route } from '../logic/map';
 import type { GameMap, Vec2 } from '../logic/map';
 import { TILE, headingAt, tileToWorld } from './coords';
-import { Terrain, setActiveTerrain, groundHeight } from './terrain';
+import { ROAD_HALF_WIDTH, Terrain, setActiveTerrain, groundHeight } from './terrain';
 import { ModelLibrary } from './models';
 import { DECOR_PADS, buildDecor } from './decor';
 import { getGroundTexture } from './groundTextures';
@@ -93,6 +93,58 @@ const WALL_SINK = 0.05;
 const WALL_SCALE = { y: 1.5, z: 1.8 };
 /** Rubble scale: flat and spread wide. */
 const WALL_RUBBLE_SCALE = { y: 0.4, z: 2.4 };
+
+/**
+ * Nearest point on the polyline `pts` to (x, y), in tile space, plus the unit
+ * direction of the segment that holds it. Pure geometry: pass `route(map)` to
+ * get the walked road, whose corners are arcs, so the answer sits on the road
+ * instead of on a tile centre that the rounding has cut off. Segments of zero
+ * length carry no direction and are skipped; an empty or single-point `pts`
+ * answers with that point (or the query point) and a +x direction.
+ */
+export function nearestOnRoute(
+  pts: Vec2[],
+  x: number,
+  y: number,
+): { point: Vec2; dir: Vec2 } {
+  let bestDistSq = Infinity;
+  let bestPoint: Vec2 = pts.length > 0 ? { x: pts[0].x, y: pts[0].y } : { x, y };
+  let bestDir: Vec2 = { x: 1, y: 0 };
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const abx = b.x - a.x;
+    const aby = b.y - a.y;
+    const lenSq = abx * abx + aby * aby;
+    if (lenSq === 0) continue;
+    let t = ((x - a.x) * abx + (y - a.y) * aby) / lenSq;
+    t = Math.min(1, Math.max(0, t));
+    const px = a.x + abx * t;
+    const py = a.y + aby * t;
+    const distSq = (x - px) * (x - px) + (y - py) * (y - py);
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestPoint = { x: px, y: py };
+      const len = Math.sqrt(lenSq);
+      bestDir = { x: abx / len, y: aby / len };
+    }
+  }
+  return { point: bestPoint, dir: bestDir };
+}
+
+/**
+ * Stretch a freshly built barbed wire across the whole road: its extent along
+ * local Z is measured once here and scaled so the model spans the flat dirt
+ * corridor (2 * ROAD_HALF_WIDTH) plus 0.3 units of overhang in total, so the
+ * posts stand just outside the shoulders. `obj` has to still be at the origin
+ * with no rotation and scale 1, which is the pose `syncWires` has not given it
+ * yet. Only z is scaled; the posts keep their proportions.
+ */
+function fitWireToRoad(obj: THREE.Object3D): void {
+  const size = new THREE.Box3().setFromObject(obj).getSize(new THREE.Vector3());
+  if (size.z <= 0) return;
+  obj.scale.z = (2 * ROAD_HALF_WIDTH + 0.3) / size.z;
+}
 
 // Enemy health bars: a dark background plane and a coloured foreground plane
 // whose origin sits on the left edge, so scaling x drains it to the right.
@@ -238,7 +290,6 @@ export class World {
   private readonly scene: THREE.Scene;
   private readonly game: Game;
   private readonly map: GameMap;
-  private readonly pathSet: Set<string>;
   private readonly terrain: Terrain;
 
   private readonly enemies = new Map<number, THREE.Object3D>();
@@ -269,7 +320,6 @@ export class World {
     this.game = game;
     this.models = models;
     this.map = game.map;
-    this.pathSet = pathTiles(this.map);
     this.terrain = new Terrain(this.map, undefined, DECOR_PADS);
     setActiveTerrain(this.terrain);
     this.buildStatic();
@@ -925,22 +975,21 @@ diffuseColor.rgb *= vColor.rgb * detail;
       if (obj) this.scene.remove(obj);
       this.wires.delete(id);
     }
-    for (const wire of current) {
-      let obj = this.wires.get(wire.id);
-      if (!obj) {
-        obj = this.models.wire();
-        this.scene.add(obj);
-        this.wires.set(wire.id, obj);
-      }
-      const c = this.tileCenter(wire.x, wire.y);
-      obj.position.copy(c);
-      obj.rotation.y = this.isVerticalPath(wire.x, wire.y) ? Math.PI / 2 : 0;
+    for (const id of added) {
+      const wire = current.find((w) => w.id === id);
+      if (!wire) continue;
+      const obj = this.models.wire();
+      fitWireToRoad(obj);
+      // Stand the wire on the walked road, not on the tile centre (the corners
+      // of the route are arcs, so the two differ), and turn it so its local Z
+      // lies across the road: local +X ends up along the road direction, the
+      // same convention headingAt uses for a model in motion.
+      const on = nearestOnRoute(route(this.map), wire.x, wire.y);
+      obj.position.copy(tileToWorld(on.point.x, on.point.y, this.map));
+      obj.rotation.y = Math.atan2(-on.dir.y, on.dir.x);
+      this.scene.add(obj);
+      this.wires.set(wire.id, obj);
     }
-  }
-
-  /** True when the path runs north-south through tile (x, y). */
-  private isVerticalPath(x: number, y: number): boolean {
-    return this.pathSet.has(`${x},${y - 1}`) || this.pathSet.has(`${x},${y + 1}`);
   }
 
   private syncWalls(): void {
