@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { readGlb, isDescendant } from './helpers/glb';
 
-const KINDS = ['infantry'];
+const KINDS = ['infantry', 'halftrack'];
 
 describe('generated glb models', () => {
   for (const kind of KINDS) {
@@ -33,6 +33,16 @@ describe('generated glb models', () => {
       });
     });
   }
+});
+
+describe('halftrack gun mount', () => {
+  it('has turret and barrel nodes with barrel under turret', () => {
+    const gltf = readGlb(path.join('public', 'models', 'halftrack.glb'));
+    const names = (gltf.nodes ?? []).map((n: any) => n.name);
+    expect(names).toContain('turret');
+    expect(names).toContain('barrel');
+    expect(isDescendant(gltf, 'turret', 'barrel')).toBe(true);
+  });
 });
 
 describe('isDescendant', () => {
