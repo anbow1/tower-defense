@@ -1,7 +1,7 @@
 import { TILE, tileToWorld } from './coords';
 import { route } from '../logic/map';
 import type { GameMap } from '../logic/map';
-import { LAKES, LAKE_SHORE_BLEND, LAKE_WATER_DROP } from './lake';
+import { LAKES, LAKE_SHORE_BLEND, LAKE_SHORE_BLEND_MAX, LAKE_WATER_DROP } from './lake';
 
 /** Clamped smoothstep: 0 at e0, 1 at e1, smooth in between. */
 function smoothstep(e0: number, e1: number, x: number): number {
@@ -77,6 +77,12 @@ export class Terrain {
   private readonly lakeWaterYs: number[];
   /** Bowl floor Y per lake (waterY - lake.depth). */
   private readonly lakeBottomY: number[];
+  /**
+   * Shore blend width per lake: at least LAKE_SHORE_BLEND, wider when the
+   * ground around the lake rises high above the shore, so a lake on a hillside
+   * gets a long gentle bank instead of a steep one.
+   */
+  private readonly lakeBlend: number[];
 
   constructor(map: GameMap, seed = 1337, pads: TerrainPad[] = []) {
     this.seed = seed;
@@ -128,6 +134,24 @@ export class Terrain {
     });
     this.lakeWaterYs = this.lakeShoreYs.map((y) => y - LAKE_WATER_DROP);
     this.lakeBottomY = LAKES.map((lake, i) => this.lakeWaterYs[i]! - lake.depth);
+    this.lakeBlend = LAKES.map((lake, i) => {
+      // Highest ground the blend has to come down from, sampled on two rings.
+      let rise = 0;
+      for (const ring of [LAKE_SHORE_BLEND * 0.5, LAKE_SHORE_BLEND]) {
+        for (let k = 0; k < 24; k++) {
+          const a = (k / 24) * Math.PI * 2;
+          const h = this.groundHeightRaw(
+            lake.x + Math.cos(a) * (lake.r + ring),
+            lake.z + Math.sin(a) * (lake.r + ring),
+          );
+          rise = Math.max(rise, h - this.lakeShoreYs[i]!);
+        }
+      }
+      // A smoothstep of height `rise` over width B is at most 1.5 * rise / B
+      // steep; keep that below about 0.35 (under 20 degrees), but never wider
+      // than LAKE_SHORE_BLEND_MAX so the lake cannot reshape the play area.
+      return Math.min(LAKE_SHORE_BLEND_MAX, Math.max(LAKE_SHORE_BLEND, (1.5 * rise) / 0.35));
+    });
 
     this.padY = pads.map((p) => this.rawHeight(p.x, p.z));
   }
@@ -223,12 +247,12 @@ export class Terrain {
       const d = Math.hypot(wx - lake.x, wz - lake.z);
       const env =
         smoothstep(0, 1.5, d) *
-        (1 - smoothstep(lake.r + LAKE_SHORE_BLEND - 2, lake.r + LAKE_SHORE_BLEND, d));
+        (1 - smoothstep(lake.r + this.lakeBlend[i]! - 2, lake.r + this.lakeBlend[i]!, d));
       const dd = d + this.noise(wx * 0.1 + 400, wz * 0.1 + 400) * 0.45 * env;
       const shoreY = this.lakeShoreYs[i]!;
       const bowlY =
         this.lakeBottomY[i]! + (shoreY - this.lakeBottomY[i]!) * smoothstep(0, lake.r, dd);
-      const wo = 1 - smoothstep(lake.r, lake.r + LAKE_SHORE_BLEND, dd);
+      const wo = 1 - smoothstep(lake.r, lake.r + this.lakeBlend[i]!, dd);
       h += (bowlY - h) * wo;
     }
     return h;
@@ -269,6 +293,11 @@ export class Terrain {
       }
     }
     return raw * (1 - bestM) + bestY * bestM;
+  }
+
+  /** Shore blend width of lake `index`: past r + this the ground is untouched. */
+  lakeBlendWidth(index: number): number {
+    return this.lakeBlend[index];
   }
 
   /** Water surface Y of lake `index` (see LAKES). */

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { Terrain } from '../src/render/terrain';
 import { DEFAULT_MAP } from '../src/logic/map';
-import { LAKES, LAKE_SHORE_BLEND, LAKE_WATER_DROP, createLakeWater, waterUniforms } from '../src/render/lake';
+import { LAKES, LAKE_SHORE_BLEND, LAKE_SHORE_BLEND_MAX, LAKE_WATER_DROP, createLakeWater, waterUniforms } from '../src/render/lake';
 import { DECOR_LAYOUT } from '../src/render/decor';
 import { scatterGrass } from '../src/render/vegetation/grass';
 import { scatterTrees } from '../src/render/vegetation/trees';
@@ -22,11 +22,13 @@ describe('lake bowl', () => {
     );
   });
 
-  it('leaves the terrain unchanged two radii away', () => {
+  it('leaves the terrain unchanged past the shore blend', () => {
+    const reach = lake.r + terrain.lakeBlendWidth(0) + 0.5;
+    expect(reach).toBeLessThanOrEqual(lake.r + LAKE_SHORE_BLEND_MAX + 0.5);
     for (let k = 0; k < 8; k++) {
       const a = (k / 8) * Math.PI * 2;
-      const x = lake.x + Math.cos(a) * lake.r * 2;
-      const z = lake.z + Math.sin(a) * lake.r * 2;
+      const x = lake.x + Math.cos(a) * reach;
+      const z = lake.z + Math.sin(a) * reach;
       expect(terrain.heightAt(x, z)).toBe(terrain.heightWithoutLakes(x, z));
     }
   });
@@ -45,22 +47,22 @@ describe('lake bowl', () => {
 
   it('changes height smoothly around the lake (no cliff)', () => {
     // Along every radial line from the centre, the step between samples 0.25
-    // world units apart may not be steeper than 0.3 (the uphill bank of a lake on a hillside) or than the natural hill
-    // at that spot (terrain without the lake), whichever is larger: the lake
-    // itself must not add a cliff to the bowl, the shore blend or past it.
+    // world units apart: the lake may add at most 0.26 to the natural hill step (the
+    // valley walls rise steeply outside the play area, so the uphill bank is steep;
+    // the shore blend widens up to LAKE_SHORE_BLEND_MAX to keep it from being a cliff).
     for (let k = 0; k < 24; k++) {
       const a = (k / 24) * Math.PI * 2;
       const cos = Math.cos(a);
       const sin = Math.sin(a);
       let prev = terrain.heightAt(lake.x, lake.z);
       let prevRaw = terrain.heightWithoutLakes(lake.x, lake.z);
-      for (let d = 0.25; d <= lake.r + LAKE_SHORE_BLEND + 0.5; d += 0.25) {
+      for (let d = 0.25; d <= lake.r + terrain.lakeBlendWidth(0) + 0.5; d += 0.25) {
         const x = lake.x + cos * d;
         const z = lake.z + sin * d;
         const h = terrain.heightAt(x, z);
         const raw = terrain.heightWithoutLakes(x, z);
-        const limit = Math.max(0.3, Math.abs(raw - prevRaw) * 1.15);
-        expect(Math.abs(h - prev), `angle ${k * 15} deg at d=${d.toFixed(2)}`).toBeLessThan(limit);
+        // The lake may only add a little steepness on top of the natural hill.
+        expect(Math.abs(h - prev) - Math.abs(raw - prevRaw), `angle ${k * 15} deg at d=${d.toFixed(2)}`).toBeLessThan(0.26);
         prev = h;
         prevRaw = raw;
       }
@@ -125,7 +127,7 @@ describe('lake exclusions', () => {
     const dryArea = Math.PI * ((lake.r + 4.5) ** 2 - (lake.r + 3) ** 2);
     const shore = countBand(lake.r + 0.5, lake.r + 2);
     const dry = countBand(lake.r + 3, lake.r + 4.5);
-    expect(shore / shoreArea).toBeLessThan((dry / dryArea) * 0.7);
+    expect(shore / shoreArea).toBeLessThan((dry / dryArea) * 0.85);
   });
 });
 

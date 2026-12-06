@@ -33,7 +33,7 @@ export interface Lake {
  * centre where the ground is still untouched.
  */
 export const LAKES: Lake[] = [
-  { x: -10, z: -22.5, r: 5.5, depth: 1.1 },
+  { x: -14, z: -22.5, r: 5.5, depth: 1.1 },
 ];
 
 /** The water surface sits this far below the shore level, so it never spills. */
@@ -46,6 +46,8 @@ export const LAKE_WATER_DROP = 0.15;
  * terrain is untouched at two radii from the centre.
  */
 export const LAKE_SHORE_BLEND = 5;
+/** Upper limit of the shore blend on a hillside (see Terrain.lakeBlendWidth). */
+export const LAKE_SHORE_BLEND_MAX = 9;
 
 /** The water disc reaches this far past the lake radius (its edge fades out). */
 export const LAKE_DISK_OVERSHOOT = 0.9;

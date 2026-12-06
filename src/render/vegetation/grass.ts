@@ -216,7 +216,7 @@ export function scatterGrass(
     if (terrain.isInLake(x, z, 0.5)) continue;
     // ...and sparser grass on the damp shore ring.
     const damp = terrain.lakeDamp(x, z);
-    if (damp > 0 && rand() < damp * 0.8) continue;
+    if (damp > 0 && rand() < damp * 0.95) continue;
     if (terrain.normalAt(x, z)[1] < 0.8) continue;
 
     position.set(x, terrain.heightAt(x, z) - 0.02, z);
