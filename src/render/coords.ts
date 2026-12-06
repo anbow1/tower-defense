@@ -1,21 +1,23 @@
 import * as THREE from 'three';
 import { positionAt } from '../logic/map';
 import type { GameMap } from '../logic/map';
+import { groundHeight } from './terrain';
 
 /** World units per tile. */
 export const TILE = 2;
 
-/** World position of the center of tile (x, y). Accepts fractional tiles. */
+/**
+ * World position of the center of tile (x, y). Accepts fractional tiles.
+ * Y is the terrain height at that spot (0 when no terrain is active).
+ */
 export function tileToWorld(
   x: number,
   y: number,
   map: { width: number; height: number },
 ): THREE.Vector3 {
-  return new THREE.Vector3(
-    (x - map.width / 2 + 0.5) * TILE,
-    0,
-    (y - map.height / 2 + 0.5) * TILE,
-  );
+  const wx = (x - map.width / 2 + 0.5) * TILE;
+  const wz = (y - map.height / 2 + 0.5) * TILE;
+  return new THREE.Vector3(wx, groundHeight(wx, wz), wz);
 }
 
 /** Tile coordinates of a world position (rounded to the nearest tile). */

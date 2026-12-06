@@ -3,6 +3,7 @@ import type { GameEvents } from '../logic/game';
 import type { KillEvent, ShotEvent } from '../logic/combat';
 import type { GameMap } from '../logic/map';
 import { TILE, tileToWorld } from './coords';
+import { groundHeight } from './terrain';
 import type { World } from './world';
 import { EffectPool } from './effectPool';
 
@@ -150,10 +151,11 @@ export class Effects {
     life: number,
     dust: boolean,
   ): void {
+    // `from`/`to` already sit on the terrain, so offsets are added on top.
     const start = from.clone();
-    start.y = 0.6;
+    start.y += 0.6;
     const end = to.clone();
-    end.y = 0.4;
+    end.y += 0.4;
 
     const dir = end.clone().sub(start);
     const len = dir.length();
@@ -184,7 +186,7 @@ export class Effects {
 
     if (dust) {
       const p = to.clone();
-      p.y = 0.2;
+      p.y += 0.2;
       this.spawnPuff(p, 0x8a7a5a, 0.08, 0.35, 0.4, 0.15);
     }
   }
@@ -195,7 +197,7 @@ export class Effects {
     const flight = isHowitzer ? 0.5 : 0.35;
 
     const muzzle = from.clone();
-    muzzle.y = 0.5;
+    muzzle.y += 0.5;
     this.spawnPuff(muzzle, 0x999999, 0.15, 0.6, 0.6, 0.3);
 
     const splashRadius = shot.splashRadius;
@@ -212,7 +214,7 @@ export class Effects {
   /** Fireball, rising smoke, scorch decal and (howitzer only) a light flash. */
   private spawnExplosion(pos: THREE.Vector3, splashRadius: number, withLight: boolean): void {
     const center = pos.clone();
-    center.y = 0.3;
+    center.y += 0.3;
     const maxScale = splashRadius * TILE * 0.6;
 
     // Fireball.
@@ -269,9 +271,12 @@ export class Effects {
 
     // Scorch decal burned into the ground.
     const scorchMat = fadeMat(0x111111, 0.8);
+    scorchMat.polygonOffset = true;
+    scorchMat.polygonOffsetFactor = -2;
+    scorchMat.polygonOffsetUnits = -2;
     const scorch = new THREE.Mesh(CIRCLE_GEO, scorchMat);
     scorch.rotation.x = -Math.PI / 2;
-    scorch.position.set(pos.x, 0.02, pos.z);
+    scorch.position.set(pos.x, groundHeight(pos.x, pos.z) + 0.04, pos.z);
     scorch.scale.setScalar(splashRadius * TILE * 0.8);
     this.scene.add(scorch);
     this.add(
@@ -289,7 +294,7 @@ export class Effects {
     const pos = tileToWorld(kill.position.x, kill.position.y, this.map);
     if (kill.enemyKind === 'infantry') {
       const p = pos.clone();
-      p.y = 0.3;
+      p.y += 0.3;
       this.spawnPuff(p, 0xb0a080, 0.1, 0.4, 0.5, 0.2);
     } else {
       this.spawnWreck(pos);
@@ -299,7 +304,7 @@ export class Effects {
   /** Burning wreck: a fire plus a column of dark smoke for three seconds. */
   private spawnWreck(pos: THREE.Vector3): void {
     const center = pos.clone();
-    center.y = 0.3;
+    center.y += 0.3;
     const objects: THREE.Object3D[] = [];
 
     const fireMat = fadeMat(0xff6622, 0.9);

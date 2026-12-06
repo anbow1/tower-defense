@@ -30,10 +30,13 @@ export class BuildPreview {
       transparent: true,
       opacity: 0.4,
       depthWrite: false,
+      // The ground is bumpy now: never let terrain hide the overlay.
+      depthTest: false,
     });
     this.square = new THREE.Mesh(squareGeo, this.squareMat);
     this.square.rotation.x = -Math.PI / 2;
-    this.square.position.y = 0.05;
+    this.square.position.y = 0.08;
+    this.square.renderOrder = 10;
     this.square.visible = false;
     scene.add(this.square);
 
@@ -44,11 +47,13 @@ export class BuildPreview {
       transparent: true,
       opacity: 0.4,
       depthWrite: false,
+      depthTest: false,
       side: THREE.DoubleSide,
     });
     this.previewRing = new THREE.Mesh(ringGeo, this.previewRingMat);
     this.previewRing.rotation.x = -Math.PI / 2;
-    this.previewRing.position.y = 0.06;
+    this.previewRing.position.y = 0.1;
+    this.previewRing.renderOrder = 10;
     this.previewRing.visible = false;
     scene.add(this.previewRing);
 
@@ -57,11 +62,13 @@ export class BuildPreview {
       transparent: true,
       opacity: 0.3,
       depthWrite: false,
+      depthTest: false,
       side: THREE.DoubleSide,
     });
     this.selectionRing = new THREE.Mesh(ringGeo, this.selectionRingMat);
     this.selectionRing.rotation.x = -Math.PI / 2;
-    this.selectionRing.position.y = 0.06;
+    this.selectionRing.position.y = 0.1;
+    this.selectionRing.renderOrder = 10;
     this.selectionRing.visible = false;
     scene.add(this.selectionRing);
   }
@@ -77,12 +84,12 @@ export class BuildPreview {
     const color = preview.valid ? VALID_COLOR : INVALID_COLOR;
     this.squareMat.color.setHex(color);
     this.previewRingMat.color.setHex(color);
-    this.square.position.set(center.x, 0.05, center.z);
+    this.square.position.set(center.x, center.y + 0.08, center.z);
     this.square.visible = true;
 
     if (preview.range > 0) {
       const radius = preview.range * TILE;
-      this.previewRing.position.set(center.x, 0.06, center.z);
+      this.previewRing.position.set(center.x, center.y + 0.1, center.z);
       this.previewRing.scale.setScalar(radius);
       this.previewRing.visible = true;
     } else {
@@ -98,7 +105,7 @@ export class BuildPreview {
     }
     const range = TOWERS[tower.kind].levels[tower.level].range;
     const center = tileToWorld(tower.x, tower.y, map);
-    this.selectionRing.position.set(center.x, 0.06, center.z);
+    this.selectionRing.position.set(center.x, center.y + 0.1, center.z);
     this.selectionRing.scale.setScalar(range * TILE);
     this.selectionRing.visible = true;
   }

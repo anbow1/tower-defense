@@ -4,6 +4,7 @@ import { enemyPosition } from '../logic/enemy';
 import { pathTiles } from '../logic/map';
 import type { GameMap, Vec2 } from '../logic/map';
 import { TILE, headingAt, tileToWorld } from './coords';
+import { Terrain, setActiveTerrain } from './terrain';
 import { ModelLibrary } from './models';
 import { diffIds } from './sync';
 import type { EnemyKind } from '../logic/types';
@@ -35,6 +36,25 @@ const MAT = {
   flag: new THREE.MeshStandardMaterial({ color: 0x4b5320, roughness: 0.9, side: THREE.DoubleSide }),
   spawn: new THREE.MeshStandardMaterial({ color: 0x8b2f2f, roughness: 0.8 }),
 };
+
+/** Clamped smoothstep: 0 below e0, 1 above e1, smooth in between. */
+function smoothstep(e0: number, e1: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Blend `c` towards `to` by `m` (clamped to 0..1), in place. */
+function mixColor(c: [number, number, number], to: [number, number, number], m: number): void {
+  const t = Math.min(1, Math.max(0, m));
+  c[0] += (to[0] - c[0]) * t;
+  c[1] += (to[1] - c[1]) * t;
+  c[2] += (to[2] - c[2]) * t;
+}
+
+/** Fractional part of x. */
+function fract(x: number): number {
+  return x - Math.floor(x);
+}
 
 /** Deterministic little LCG so the tree layout is the same every run. */
 function makeRandom(seed: number): () => number {
@@ -85,6 +105,7 @@ export class World {
   private readonly game: Game;
   private readonly map: GameMap;
   private readonly pathSet: Set<string>;
+  private readonly terrain: Terrain;
 
   private readonly enemies = new Map<number, THREE.Object3D>();
   private readonly towers = new Map<number, TowerEntry>();
@@ -98,6 +119,8 @@ export class World {
     this.models = models;
     this.map = game.map;
     this.pathSet = pathTiles(this.map);
+    this.terrain = new Terrain(this.map);
+    setActiveTerrain(this.terrain);
     this.buildStatic();
   }
 
@@ -111,20 +134,66 @@ export class World {
   // -------------------------------------------------------------------------
 
   private buildStatic(): void {
-    const { map } = this;
-
-    const ground = mesh(UNIT_BOX, MAT.ground, map.width * TILE, 0.02, map.height * TILE, 0, -0.01, 0, true);
-    this.scene.add(ground);
-
-    for (const key of this.pathSet) {
-      const [x, y] = key.split(',').map(Number);
-      const c = this.tileCenter(x, y);
-      this.scene.add(mesh(UNIT_BOX, MAT.path, TILE, 0.02, TILE, c.x, 0.01, c.z, true));
-    }
-
+    this.scene.add(this.buildTerrainMesh());
     this.buildSpawnMarker();
     this.buildBaseMarker();
     this.buildTrees();
+  }
+
+  /**
+   * One displaced plane covering the map plus a margin: vertex heights come
+   * from the terrain, vertex colours paint grass, the dirt road and rock on
+   * steep slopes.
+   */
+  private buildTerrainMesh(): THREE.Mesh {
+    const size = Math.max(this.map.width, this.map.height) * TILE + 140;
+    const segs = 280;
+    const geo = new THREE.PlaneGeometry(size, size, segs, segs);
+    geo.rotateX(-Math.PI / 2);
+
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const c: [number, number, number] = [0, 0, 0];
+
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const h = this.terrain.heightAt(x, z);
+      pos.setY(i, h);
+
+      // Grass, varied per vertex, drier (yellower) on high ground.
+      const v = 0.85 + 0.3 * fract(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453);
+      c[0] = 0.16 * v;
+      c[1] = 0.26 * v;
+      c[2] = 0.07 * v;
+      mixColor(c, [0.3, 0.3, 0.1], 0.35 * Math.min(1, Math.max(0, h * 0.5 + 0.3)));
+
+      // Rock on steep slopes (before road dirt, so the road always looks like dirt).
+      const n = this.terrain.normalAt(x, z);
+      mixColor(c, [0.28, 0.27, 0.25], 1 - smoothstep(0.65, 0.85, n[1]));
+
+      // Dirt road.
+      const d = this.terrain.distanceToRoad(x, z);
+      mixColor(c, [0.22, 0.16, 0.09], 1 - smoothstep(0.7, 1.4, d));
+
+      colors[i * 3] = c[0];
+      colors[i * 3 + 1] = c[1];
+      colors[i * 3 + 2] = c[2];
+    }
+
+    geo.computeVertexNormals();
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    const material = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 1,
+      metalness: 0,
+    });
+    const ground = new THREE.Mesh(geo, material);
+    ground.receiveShadow = true;
+    ground.castShadow = false;
+    ground.name = 'terrain';
+    return ground;
   }
 
   private buildSpawnMarker(): void {
@@ -185,7 +254,11 @@ export class World {
       const tree = new THREE.Group();
       tree.add(mesh(UNIT_CYL, MAT.trunk, 0.13, 0.5, 0.13, 0, 0.25, 0));
       tree.add(mesh(CONE, MAT.leaf, 0.55, 1.3, 0.55, 0, 1.1, 0));
-      tree.position.set(c.x + (rand() - 0.5) * 0.6, 0, c.z + (rand() - 0.5) * 0.6);
+      tree.position.set(
+        c.x + (rand() - 0.5) * 0.6,
+        this.terrain.heightAt(c.x, c.z),
+        c.z + (rand() - 0.5) * 0.6,
+      );
       tree.rotation.y = rand() * Math.PI * 2;
       tree.scale.setScalar(0.8 + rand() * 0.5);
       this.scene.add(tree);
@@ -254,7 +327,7 @@ export class World {
   private updateHealthBar(enemy: { id: number; hp: number; maxHp: number }, world: THREE.Vector3): void {
     const bar = this.healthBars.get(enemy.id);
     if (!bar) return;
-    bar.group.position.set(world.x, bar.height, world.z);
+    bar.group.position.set(world.x, world.y + bar.height, world.z);
     const fraction = enemy.maxHp > 0 ? Math.max(0, Math.min(1, enemy.hp / enemy.maxHp)) : 0;
     const damaged = enemy.hp < enemy.maxHp;
     bar.group.visible = damaged;

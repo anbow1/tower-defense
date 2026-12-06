@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { GameMap } from '../logic/map';
 import { worldToTile } from '../render/coords';
+import { groundHeight } from '../render/terrain';
 
 /** A tile the pointer is over, or null when it is off the map. */
 export interface Tile {
@@ -63,7 +64,11 @@ export class PointerInput {
     window.removeEventListener('mouseup', this.onMouseUp);
   }
 
-  /** Tile under a client-space point, or null when the ray misses the map. */
+  /**
+   * Tile under a client-space point, or null when the ray misses the map.
+   * The ground is not flat, so the ray is intersected with a series of
+   * horizontal planes whose height follows the terrain at the previous hit.
+   */
   private tileAtPoint(clientX: number, clientY: number): Tile | null {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return null;
@@ -72,7 +77,12 @@ export class PointerInput {
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
     this.raycaster.setFromCamera(this.ndc, this.camera);
-    if (!this.raycaster.ray.intersectPlane(this.groundPlane, this.hit)) return null;
+    this.groundPlane.constant = 0;
+    for (let i = 0; i < 5; i++) {
+      if (!this.raycaster.ray.intersectPlane(this.groundPlane, this.hit)) return null;
+      // Plane normal is +Y, so constant -h is the plane y = h.
+      this.groundPlane.constant = -groundHeight(this.hit.x, this.hit.z);
+    }
     const tile = worldToTile(this.hit, this.map);
     if (tile.x < 0 || tile.y < 0 || tile.x >= this.map.width || tile.y >= this.map.height) {
       return null;
