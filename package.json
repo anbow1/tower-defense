@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:html": "tsc --noEmit && vite build --mode singlefile",
     "test": "vitest run",
     "models": "node tools/blender/build_all.mjs"
   },
@@ -18,6 +19,7 @@
     "@types/three": "^0.187.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
+    "vite-plugin-singlefile": "^2.3.4",
     "vitest": "^5.1.2"
   }
 }

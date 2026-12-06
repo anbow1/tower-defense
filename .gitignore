@@ -1,5 +1,6 @@
 node_modules
 dist
+dist-html/
 __pycache__/
 tools/blender/external/downloads/
 tools/blender/external/build/

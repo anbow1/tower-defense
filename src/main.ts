@@ -52,9 +52,20 @@ async function start(): Promise<void> {
 
   let models: ModelLibrary;
   try {
-    models = await loadModelLibrary('/models/', (loaded) => {
-      loading.textContent = `Loading models... ${loaded} / ${total}`;
-    });
+    // Single-file build: models are embedded as base64 data URLs. The module
+    // is imported dynamically so the dev server never pulls it in.
+    let overrides: Record<string, string> | undefined;
+    if (import.meta.env.MODE === 'singlefile') {
+      const { EMBEDDED_MODELS } = await import('./render/embeddedModels');
+      overrides = EMBEDDED_MODELS;
+    }
+    models = await loadModelLibrary(
+      '/models/',
+      (loaded) => {
+        loading.textContent = `Loading models... ${loaded} / ${total}`;
+      },
+      overrides,
+    );
   } catch (error) {
     console.error('[models] model loading failed; using placeholders', error);
     models = new ModelLibrary();

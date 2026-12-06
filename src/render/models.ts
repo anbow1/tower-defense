@@ -89,10 +89,15 @@ export class ModelLibrary {
  * set on all its meshes. Files that fail to load are skipped with a warning;
  * the library then falls back to placeholders for those keys. `onProgress`
  * is called after every file settles, with the loaded count and the total.
+ *
+ * `overrides` maps model keys to explicit URLs (e.g. base64 data URLs from
+ * `embeddedModels.ts`); keys present there are loaded from that URL instead
+ * of `${baseUrl}${key}.glb`.
  */
 export async function loadModelLibrary(
   baseUrl = '/models/',
   onProgress?: (loaded: number, total: number) => void,
+  overrides?: Record<string, string>,
 ): Promise<ModelLibrary> {
   const keys = allModelKeys();
   const loader = new GLTFLoader();
@@ -102,7 +107,8 @@ export async function loadModelLibrary(
   await Promise.allSettled(
     keys.map(async (key) => {
       try {
-        const gltf = await loader.loadAsync(`${baseUrl}${key}.glb`);
+        const url = overrides?.[key] ?? `${baseUrl}${key}.glb`;
+        const gltf = await loader.loadAsync(url);
         gltf.scene.traverse((object) => {
           if ((object as THREE.Mesh).isMesh) {
             object.castShadow = true;
