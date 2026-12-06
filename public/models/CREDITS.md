@@ -7,3 +7,8 @@
 - artillery: [Flak 88](https://sketchfab.com/3d-models/flak-88-9964ac04156c44faa1b0a6df48308e8e) by shamanoff, CC BY 4.0
 - motorcycle: [Zündapp KS 750](https://sketchfab.com/3d-models/zundapp-ks-750-928847ca88d746dfaf27a5e296ef71a1) by assg709, CC BY 4.0
 - infantry: [WW2 Panzergrenadier 2k](https://sketchfab.com/3d-models/ww2-panzergrenadier-2k-cc0-6a104431bcb8400080b79446ec019696) by britdawgmasterfunk, CC BY 4.0
+- gun_mg: [Browning M1919 machine gun](https://sketchfab.com/3d-models/browning-m1919-machine-gun-3cb12ac3b5564ae8ae87732a7dc6a5da) by Melvin Stubbe, CC BY 4.0
+- gun_mortar: [Ww2-mortar](https://sketchfab.com/3d-models/ww2-mortar-20ff1ac99a9341479bcfb09c01893045) by Ara_my45yt, CC BY 4.0
+- gun_atGun: [ZiS-2 57mm anti-tank gun](https://sketchfab.com/3d-models/zis-2-57mm-anti-tank-gun-61e3cb4b62ad48b186596b0cd88fc156) by Sergey Filin, CC BY 4.0
+- gun_howitzer: [152mm M-10 Howitzer](https://sketchfab.com/3d-models/152mm-m-10-howitzer-ec7f938f86644e68adbe3e586b92843b) by Muhamad Mirza Arrafi, CC BY 4.0
+- sandbags: [Sandbags](https://sketchfab.com/3d-models/sandbags-17f28fa711a44f5694a5bcf3a9d96899) by VyrianStudios, CC BY 4.0
