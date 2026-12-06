@@ -1,0 +1,150 @@
+import { describe, it, expect } from 'vitest';
+import type { EnemyKind } from '../src/logic/types';
+import { buildWave, waveEnemyKinds, WaveSpawner } from '../src/logic/waves';
+import type { Wave } from '../src/logic/waves';
+
+const FIRST_WAVE: Record<EnemyKind, number> = {
+  infantry: 1,
+  motorcycle: 3,
+  halftrack: 5,
+  artillery: 7,
+  lightTank: 9,
+  mediumTank: 11,
+  tiger: 13,
+  kingTiger: 15,
+  maus: 17,
+};
+
+function firstWaveContaining(kind: EnemyKind, maxWave = 20): number {
+  for (let n = 1; n <= maxWave; n++) {
+    if (waveEnemyKinds(buildWave(n)).has(kind)) return n;
+  }
+  return -1;
+}
+
+function countKinds(kinds: EnemyKind[]): Map<EnemyKind, number> {
+  const counts = new Map<EnemyKind, number>();
+  for (const kind of kinds) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  return counts;
+}
+
+/** Run a spawner with a fixed step until it finishes; returns emitted kinds. */
+function runSpawner(wave: Wave, step: number): { kinds: EnemyKind[]; spawner: WaveSpawner } {
+  const spawner = new WaveSpawner(wave);
+  const kinds: EnemyKind[] = [];
+  const maxSteps = 100_000;
+  let steps = 0;
+  while (!spawner.finished && steps < maxSteps) {
+    kinds.push(...spawner.update(step));
+    steps++;
+  }
+  return { kinds, spawner };
+}
+
+describe('buildWave', () => {
+  it('wave 1 has only infantry', () => {
+    const wave = buildWave(1);
+    expect(wave.number).toBe(1);
+    expect(wave.groups).toHaveLength(1);
+    expect(wave.groups[0].kind).toBe('infantry');
+    expect(wave.groups[0].count).toBe(8); // 6 + 2*1
+    expect(wave.groups[0].interval).toBe(1.0);
+    expect(wave.groups[0].delay).toBe(0);
+    expect(waveEnemyKinds(wave)).toEqual(new Set<EnemyKind>(['infantry']));
+  });
+
+  it('keeps infantry and older tiers with their formulas in later waves', () => {
+    const wave = buildWave(10);
+    const byKind = new Map(wave.groups.map((g) => [g.kind, g]));
+    expect(byKind.get('infantry')?.count).toBe(6 + 2 * 10);
+    expect(byKind.get('motorcycle')?.count).toBe(10);
+    expect(byKind.get('halftrack')?.count).toBe(10 - 3);
+    expect(waveEnemyKinds(wave).has('mediumTank')).toBe(false);
+  });
+
+  it('motorcycles in wave 3 have delay 4', () => {
+    const wave = buildWave(3);
+    const moto = wave.groups.find((g) => g.kind === 'motorcycle');
+    expect(moto).toBeDefined();
+    expect(moto?.count).toBe(3);
+    expect(moto?.delay).toBe(4);
+  });
+
+  it.each(Object.entries(FIRST_WAVE))('%s first appears in wave %i', (kind, firstWave) => {
+    expect(firstWaveContaining(kind as EnemyKind)).toBe(firstWave);
+  });
+
+  it('the first wave containing maus is 17', () => {
+    for (let n = 1; n < 17; n++) {
+      expect(waveEnemyKinds(buildWave(n)).has('maus')).toBe(false);
+    }
+    expect(waveEnemyKinds(buildWave(17)).has('maus')).toBe(true);
+  });
+
+  it('grows the hp multiplier with the wave number', () => {
+    expect(buildWave(1).hpMultiplier).toBe(1);
+    expect(buildWave(2).hpMultiplier).toBeCloseTo(1.08);
+    expect(buildWave(11).hpMultiplier).toBeCloseTo(1 + 0.08 * 10);
+    for (let n = 2; n <= 25; n++) {
+      expect(buildWave(n).hpMultiplier).toBeGreaterThan(buildWave(n - 1).hpMultiplier);
+    }
+  });
+
+  it('rejects wave numbers below 1', () => {
+    expect(() => buildWave(0)).toThrow(RangeError);
+  });
+});
+
+describe('WaveSpawner', () => {
+  it('emits exactly totalCount enemies with one huge dt', () => {
+    const wave = buildWave(17);
+    const spawner = new WaveSpawner(wave);
+    expect(spawner.finished).toBe(false);
+    const spawned = spawner.update(1_000_000);
+    expect(spawned).toHaveLength(spawner.totalCount);
+    expect(spawner.finished).toBe(true);
+    expect(spawner.update(1)).toHaveLength(0);
+  });
+
+  it('emits the same total with small steps (dt 0.1)', () => {
+    const wave = buildWave(17);
+    const { kinds, spawner } = runSpawner(wave, 0.1);
+    expect(spawner.finished).toBe(true);
+    expect(kinds).toHaveLength(spawner.totalCount);
+  });
+
+  it('emits the same kind counts whether stepped or in one huge dt', () => {
+    for (const n of [1, 3, 9, 17, 20]) {
+      const wave = buildWave(n);
+      const huge = new WaveSpawner(wave);
+      const oneShot = huge.update(1_000_000);
+      const { kinds } = runSpawner(wave, 0.1);
+      expect(kinds).toHaveLength(oneShot.length);
+      expect(countKinds(kinds)).toEqual(countKinds(oneShot));
+    }
+  });
+
+  it('spawns infantry first at the start of a wave', () => {
+    const spawner = new WaveSpawner(buildWave(5));
+    expect(spawner.update(0.001)).toEqual(['infantry']);
+  });
+
+  it('is not finished until every enemy has spawned', () => {
+    const spawner = new WaveSpawner(buildWave(1));
+    let emitted = 0;
+    while (!spawner.finished) {
+      emitted += spawner.update(0.1).length;
+      expect(emitted).toBeLessThanOrEqual(spawner.totalCount);
+    }
+    expect(emitted).toBe(spawner.totalCount);
+  });
+
+  it('handles a wave where every group spawns (wave 20 totals)', () => {
+    const wave = buildWave(20);
+    const expected = wave.groups.reduce((sum, g) => sum + g.count, 0);
+    const { kinds, spawner } = runSpawner(wave, 0.05);
+    expect(spawner.totalCount).toBe(expected);
+    expect(kinds).toHaveLength(expected);
+    expect(spawner.finished).toBe(true);
+  });
+});
