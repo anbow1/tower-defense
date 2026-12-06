@@ -58,3 +58,24 @@ export function moveEnemy(enemy: Enemy, map: GameMap, dt: number, speedFactor = 
 export function enemyPosition(enemy: Enemy, map: GameMap): Vec2 {
   return positionAt(map, enemy.distance);
 }
+
+/**
+ * Body length at or above which a vehicle is too wide for the three road
+ * lanes and has to take the middle one.
+ */
+export const HEAVY_LENGTH = 1.5;
+
+/** True when `kind` is too wide to share the road with anything else. */
+export function isHeavy(kind: EnemyKind): boolean {
+  return ENEMIES[kind].length >= HEAVY_LENGTH;
+}
+
+/**
+ * Lane of enemy `id`, as an index into `[-0.9, 0, 0.9]`: 0, 1 or 2.
+ * Light units spread over the three lanes by id; a heavy vehicle fills the
+ * middle lane, where it overlaps the side lanes anyway.
+ */
+export function enemyLane(id: number, kind: EnemyKind): number {
+  if (isHeavy(kind)) return 1;
+  return ((id * 7) % 3 + 3) % 3;
+}

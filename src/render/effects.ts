@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import type { GameEvents } from '../logic/game';
-import type { EnemyShotEvent, KillEvent, ShotEvent, TowerDestroyedEvent } from '../logic/combat';
+import type {
+  BazookaShotEvent,
+  EnemyShotEvent,
+  KillEvent,
+  ShotEvent,
+  TowerDestroyedEvent,
+} from '../logic/combat';
 import type { EnemyKind } from '../logic/types';
 import type { GameMap } from '../logic/map';
 import { TILE, tileToWorld } from './coords';
@@ -13,6 +19,8 @@ import { makeSoftTexture, ParticleSystem } from './particles';
 const MAX_EFFECTS = 300;
 /** Most explosion flash lights that may burn at once; they are reused. */
 const MAX_FLASH_LIGHTS = 4;
+/** Smoke puffs a rocket leaves along its flight path. */
+const ROCKET_TRAIL_PUFFS = 10;
 
 // Shared geometries, created once and reused by every effect.
 const BOX_GEO = new THREE.BoxGeometry(1, 1, 1);
@@ -121,6 +129,10 @@ export class Effects {
     for (const shot of events.shots) {
       world.aimTower(shot.towerId, shot.to);
       this.spawnShot(shot);
+    }
+    for (const shot of events.bazookaShots) {
+      world.aimTower(shot.towerId, { x: shot.tx, y: shot.ty });
+      this.spawnBazookaShot(shot);
     }
     for (const kill of events.kills) {
       this.spawnKill(kill);
@@ -246,9 +258,15 @@ export class Effects {
   /**
    * Muzzle blast at `pos` along the shot direction `dir`. Heavy guns (cannon,
    * mortar, howitzer, heavy enemy fire) get a burst of flame and drifting
-   * smoke; machine guns get a single quick flash and a wisp of smoke.
+   * smoke; machine guns get a single quick flash and a wisp of smoke, scaled
+   * down further by `scale` for smaller weapons like squad rifles.
    */
-  private spawnMuzzleBlast(pos: THREE.Vector3, dir: THREE.Vector3, heavy: boolean): void {
+  private spawnMuzzleBlast(
+    pos: THREE.Vector3,
+    dir: THREE.Vector3,
+    heavy: boolean,
+    scale = 1,
+  ): void {
     const n = dir.lengthSq() > 1e-8 ? dir.clone().normalize() : new THREE.Vector3(0, 0, 1);
 
     if (heavy) {
@@ -308,8 +326,8 @@ export class Effects {
       position: pos,
       velocity: n.clone().multiplyScalar(0.8),
       life: 0.05,
-      size0: 0.3,
-      size1: 0.15,
+      size0: 0.3 * scale,
+      size1: 0.15 * scale,
       color0: color(1, 0.95, 0.7),
       color1: color(1, 0.6, 0.2),
       alpha0: 1,
@@ -319,8 +337,8 @@ export class Effects {
       position: pos,
       velocity: n.clone().multiplyScalar(0.6),
       life: 0.6,
-      size0: 0.2,
-      size1: 0.6,
+      size0: 0.2 * scale,
+      size1: 0.6 * scale,
       color0: color(0.6, 0.6, 0.58),
       color1: color(0.35, 0.35, 0.33),
       alpha0: 0.3,
@@ -506,6 +524,9 @@ export class Effects {
     } else if (shot.towerKind === 'atGun') {
       // Brighter, thicker tracer and a heavy cannon muzzle blast.
       this.spawnDirect(from, to, 0.06, 0xffee88, 0.1, true);
+    } else if (shot.towerKind === 'squad') {
+      // Rifle volley: thinner tracer and a smaller flash than the MG's.
+      this.spawnDirect(from, to, 0.02, 0xffff88, 0.05, false, 0.6);
     } else {
       // Machine gun: thin yellow tracer, small flash.
       this.spawnDirect(from, to, 0.03, 0xffff66, 0.06, false);
@@ -520,6 +541,7 @@ export class Effects {
     tracerColor: number,
     life: number,
     heavy: boolean,
+    muzzleScale = 1,
   ): void {
     // `from`/`to` already sit on the terrain, so offsets are added on top.
     const start = from.clone();
@@ -547,7 +569,7 @@ export class Effects {
       life,
     );
 
-    this.spawnMuzzleBlast(start, dir, heavy);
+    this.spawnMuzzleBlast(start, dir, heavy, muzzleScale);
 
     if (heavy) {
       const p = to.clone();
@@ -626,23 +648,90 @@ export class Effects {
     this.spawnWreck(pos);
   }
 
-  /** Mortar / howitzer: muzzle blast now, explosion after a flight delay. */
-  private spawnSplash(shot: ShotEvent, from: THREE.Vector3, to: THREE.Vector3): void {
-    const isHowitzer = shot.towerKind === 'howitzer';
-    const flight = isHowitzer ? 0.5 : 0.35;
+  /**
+   * A squad bazooka shot: heavy muzzle blast at the tower, a short smoke
+   * trail along the flight (like the rocket's), then a medium explosion at
+   * the target.
+   */
+  private spawnBazookaShot(shot: BazookaShotEvent): void {
+    const from = tileToWorld(shot.x, shot.y, this.map);
+    const to = tileToWorld(shot.tx, shot.ty, this.map);
+    const flight = 0.3;
 
     const muzzle = from.clone();
     muzzle.y += 0.5;
-    this.spawnMuzzleBlast(muzzle, to.clone().sub(from), true);
+    const dir = to.clone().sub(from);
+    this.spawnMuzzleBlast(muzzle, dir, true);
+    this.spawnRocketTrail(muzzle, dir, flight);
+
+    const impact = to.clone();
+    this.add(
+      {
+        objects: [],
+        onExpire: () => this.spawnExplosion(impact, 1, true),
+      },
+      flight,
+    );
+  }
+
+  /** Mortar / howitzer / rocket launcher: muzzle blast now, explosion later. */
+  private spawnSplash(shot: ShotEvent, from: THREE.Vector3, to: THREE.Vector3): void {
+    const heavy = shot.towerKind === 'howitzer' || shot.towerKind === 'rocket';
+    const flight = heavy ? 0.5 : 0.35;
+
+    const muzzle = from.clone();
+    muzzle.y += 0.5;
+    const dir = to.clone().sub(from);
+    this.spawnMuzzleBlast(muzzle, dir, true);
+
+    // The rocket launcher leaves a line of smoke along its flight path.
+    if (shot.towerKind === 'rocket') this.spawnRocketTrail(muzzle, dir, flight);
 
     const splashRadius = shot.splashRadius;
     const impact = to.clone();
     this.add(
       {
         objects: [],
-        onExpire: () => this.spawnExplosion(impact, splashRadius, isHowitzer),
+        onExpire: () => this.spawnExplosion(impact, splashRadius, heavy),
       },
       flight,
+    );
+  }
+
+  /**
+   * Smoke trail for a rocket shot: `ROCKET_TRAIL_PUFFS` puffs dropped evenly
+   * along the flight, from the muzzle to the target, drifting upwards.
+   */
+  private spawnRocketTrail(from: THREE.Vector3, dir: THREE.Vector3, life: number): void {
+    const to = from.clone().add(dir);
+    const step = life / ROCKET_TRAIL_PUFFS;
+    let emitted = 0;
+
+    this.add(
+      {
+        objects: [],
+        animate: (age) => {
+          while (emitted < ROCKET_TRAIL_PUFFS && age >= (emitted + 1) * step) {
+            const t = (emitted + 1) / (ROCKET_TRAIL_PUFFS + 1);
+            const p = from.clone().lerp(to, t);
+            p.y += 0.4 + t;
+            this.smokeSystem.emit({
+              position: p,
+              velocity: new THREE.Vector3(0, 0.3 + Math.random() * 0.3, 0),
+              life: 0.8 + Math.random() * 0.5,
+              size0: 0.25,
+              size1: 1.1,
+              color0: color(0.62, 0.6, 0.57),
+              color1: color(0.32, 0.32, 0.3),
+              alpha0: 0.45,
+              alpha1: 0,
+              drag: 1.5,
+            });
+            emitted += 1;
+          }
+        },
+      },
+      life,
     );
   }
 

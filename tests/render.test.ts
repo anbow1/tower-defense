@@ -14,7 +14,7 @@ import { World, laneOffset } from '../src/render/world';
 
 const ENEMY_KINDS = Object.keys(ENEMIES) as EnemyKind[];
 const TANK_KINDS: EnemyKind[] = ['lightTank', 'mediumTank', 'tiger', 'kingTiger', 'maus'];
-const TOWER_KINDS: TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer'];
+const TOWER_KINDS: TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer', 'rocket', 'squad'];
 
 describe('coords', () => {
   it('round-trips tile <-> world for sample tiles', () => {
@@ -53,13 +53,30 @@ describe('diffIds', () => {
 describe('laneOffset', () => {
   it('returns only -0.9, 0 or 0.9, deterministically per id', () => {
     for (const id of [0, 1, 2, 3, 7, 42, -1, -5, 100, 999]) {
-      const off = laneOffset(id);
+      const off = laneOffset(id, 'infantry');
       expect([-0.9, 0, 0.9]).toContain(off);
-      expect(laneOffset(id)).toBe(off);
+      expect(laneOffset(id, 'infantry')).toBe(off);
     }
-    expect(laneOffset(0)).toBe(-0.9);
-    expect(laneOffset(1)).toBe(0);
-    expect(laneOffset(2)).toBeCloseTo(0.9);
+    expect(laneOffset(0, 'infantry')).toBe(-0.9);
+    expect(laneOffset(1, 'infantry')).toBe(0);
+    expect(laneOffset(2, 'infantry')).toBeCloseTo(0.9);
+  });
+
+  it('puts every heavy vehicle in the middle lane', () => {
+    const heavy = [
+      'halftrack',
+      'artillery',
+      'lightTank',
+      'mediumTank',
+      'tiger',
+      'kingTiger',
+      'maus',
+    ] as const;
+    for (const kind of heavy) {
+      for (const id of [0, 1, 2, 5, 42, 999]) {
+        expect(laneOffset(id, kind), `${kind} id ${id}`).toBe(0);
+      }
+    }
   });
 });
 

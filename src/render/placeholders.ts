@@ -185,6 +185,9 @@ const TOWERS: Record<TowerKind, TowerParams> = {
   mortar: { barrelR: 0.1, barrelLen: 0.4, up: 0.7 },
   atGun: { barrelR: 0.06, barrelLen: 0.9, up: 0 },
   howitzer: { barrelR: 0.09, barrelLen: 1.1, up: 0 },
+  rocket: { barrelR: 0.11, barrelLen: 1.3, up: 0.15 },
+  // Thin rifle barrel until the real infantry squad model arrives.
+  squad: { barrelR: 0.03, barrelLen: 0.4, up: 0 },
 };
 
 /** Placeholder model for a tower of `kind` at `level` (0-based). */

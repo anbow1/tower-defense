@@ -17,8 +17,11 @@ export interface Preview {
   range: number;
 }
 
-/** Tower tools in hotbar order (Digit1..Digit4). */
-const TOWER_TOOLS: readonly TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer'];
+/** Tower tools in hotbar order (Digit1..Digit4, then Digit6 for the rocket). */
+const TOWER_TOOLS: readonly TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer', 'rocket'];
+
+// Hotkeys: Digit1..Digit4 pick TOWER_TOOLS[0..3], Digit5 the wire,
+// Digit6 the rocket launcher and Digit7 the infantry squad.
 
 /** How long an armed sell stays valid, in milliseconds of wall clock. */
 const SELL_CONFIRM_MS = 3000;
@@ -209,6 +212,12 @@ export class BuildController {
         return '';
       case 'Digit5':
         this.selectTool('wire');
+        return '';
+      case 'Digit6':
+        this.selectTool('rocket');
+        return '';
+      case 'Digit7':
+        this.selectTool('squad');
         return '';
       case 'Escape':
         this.cancel();

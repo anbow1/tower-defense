@@ -34,6 +34,9 @@ export const DECOR_LAYOUT: DecorPlacement[] = [
   { key: 'decor_church', x: 35, z: 21, rotation: 0.2, radius: 7 },
   { key: 'decor_forestRuin', x: 34, z: 3, rotation: -0.4, radius: 5.5 },
   { key: 'decor_wreck', x: 6, z: -21, rotation: 2.0, radius: 3 },
+  // V2 launch site guarding the road's end (tile 23,13 = world 23,11),
+  // turned by pi so its good side faces the battlefield.
+  { key: 'decor_v2Base', x: 21, z: 18, rotation: Math.PI, radius: 4.5 },
 ];
 
 /** Terrain pads matching every placement, so the ground under each is flat. */

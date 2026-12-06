@@ -14,7 +14,7 @@ const ENEMY_ORDER: EnemyKind[] = [
   'maus',
 ];
 
-const TOWER_KINDS: TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer'];
+const TOWER_KINDS: TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer', 'rocket', 'squad'];
 
 describe('enemy data', () => {
   it('has an entry for every EnemyKind whose kind matches its key', () => {

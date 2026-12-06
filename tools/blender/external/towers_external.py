@@ -1,6 +1,6 @@
-"""Build the 12 tower models (mg, mortar, atGun, howitzer x levels 0-2) from
-the imported realistic parts in build/: gun_<kind>.glb, sandbags.glb and
-crew_soldier.glb.
+"""Build the 15 tower models (mg, mortar, atGun, howitzer, rocket x levels
+0-2) from the imported realistic parts in build/: gun_<kind>.glb, sandbags.glb
+and crew_soldier.glb.
 
 Each model gets a thick ring of linked duplicates of the imported sandbag row
 (open at the back for atGun/howitzer) around an oversized gun, a crew of linked
@@ -52,6 +52,9 @@ KINDS = {
     'mortar': {'radius': 0.75, 'gap_back': False, 'gun_scale': 3.4},
     'atGun': {'radius': 1.0, 'gap_back': True, 'gun_scale': 2.45},
     'howitzer': {'radius': 1.10, 'gap_back': True, 'gun_scale': 2.25},
+    # Type 63 rocket launcher: imported 0.598 long, 3.9x puts it at ~2.33,
+    # between the AT gun (~2.33) and the howitzer (~2.59).
+    'rocket': {'radius': 1.3, 'gap_back': True, 'gun_scale': 3.9},
 }
 # Uniform scale applied to the whole tower root content per level (0, 1, 2).
 GROWTH = (1.0, 1.15, 1.3)
@@ -66,6 +69,7 @@ CREW_POS = {
     'mortar': [(-0.35, 0.40), (-0.35, -0.40)],
     'atGun': [(-0.35, 0.55), (-0.35, -0.55)],
     'howitzer': [(-0.35, 0.65), (-0.35, -0.65)],
+    'rocket': [(-0.85, 0.0), (0.05, 1.05)],
 }
 
 

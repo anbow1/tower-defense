@@ -125,6 +125,17 @@
     "outDir": "tools/blender/external/build",
     "credit": "[152mm M-10 Howitzer](https://sketchfab.com/3d-models/152mm-m-10-howitzer-ec7f938f86644e68adbe3e586b92843b) by Muhamad Mirza Arrafi, CC BY 4.0"
   },
+  "gun_rocket": {
+    "file": "downloads/pla_type_63_rocket_launcher_107mm.glb",
+    "length": 0.6,
+    "yaw": 90,
+    "maxTris": 8000,
+    "exclude": [
+      "107mm"
+    ],
+    "outDir": "tools/blender/external/build",
+    "credit": "[PLA Type 63 107mm rocket launcher](https://sketchfab.com/) by unknown author, CC BY 4.0"
+  },
   "sandbags": {
     "file": "downloads/sandbags.glb",
     "length": 0.6,
@@ -186,5 +197,13 @@
     "maxTris": 10000,
     "credit": "[damaged EE-9 Cascavel tank](https://sketchfab.com/3d-models/damaged-ee-9-cascavel-tank-7ef593b344624e6388eaa44b5551fad7) by Aj Alhejaj, CC BY 4.0",
     "maxTexture": 512
+  },
+  "decor_v2Base": {
+    "file": "downloads/rocket_launch_base_low_poly.glb",
+    "length": 7,
+    "yaw": 0,
+    "maxTris": 6000,
+    "maxTexture": 512,
+    "credit": "[Rocket launch base low poly](https://sketchfab.com/) by unknown author, CC BY 4.0"
   }
 }

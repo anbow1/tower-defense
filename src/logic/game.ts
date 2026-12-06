@@ -1,10 +1,16 @@
 import { updateEnemyAttacks, updateTowers, wireEffect } from './combat';
-import type { EnemyShotEvent, KillEvent, ShotEvent, TowerDestroyedEvent } from './combat';
+import type {
+  BazookaShotEvent,
+  EnemyShotEvent,
+  KillEvent,
+  ShotEvent,
+  TowerDestroyedEvent,
+} from './combat';
 import { Buildings } from './buildings';
 import type { Tower, Wire } from './buildings';
 import { ENEMIES } from './data';
 import { Score, Wallet } from './economy';
-import { createEnemy, moveEnemy } from './enemy';
+import { createEnemy, enemyLane, isHeavy, moveEnemy } from './enemy';
 import type { Enemy } from './enemy';
 import { DEFAULT_MAP } from './map';
 import type { GameMap } from './map';
@@ -17,6 +23,8 @@ export type GamePhase = 'building' | 'wave' | 'won' | 'lost';
 export interface GameEvents {
   shots: ShotEvent[];
   kills: KillEvent[];
+  /** Bazooka shots fired by infantry squads at armoured vehicles. */
+  bazookaShots: BazookaShotEvent[];
   /** Shots fired by enemies at towers. */
   enemyShots: EnemyShotEvent[];
   /** Towers whose hp reached zero from enemy fire. */
@@ -35,10 +43,52 @@ export const WAVE_CLEAR_BONUS_BASE = 25;
 /** Largest simulation step the game accepts, in seconds. */
 export const MAX_STEP = 0.25;
 
+/** Empty bumper-to-bumper gap two enemies keep on the road, in tiles. */
+export const ENEMY_GAP = 0.3;
+
+/**
+ * True when `a` and `b` have to queue behind each other: they drive in the
+ * same lane, or one of them is a heavy vehicle whose middle lane overlaps the
+ * side lanes.
+ */
+function blocksPath(a: Enemy, b: Enemy): boolean {
+  if (isHeavy(a.kind) || isHeavy(b.kind)) return true;
+  return enemyLane(a.id, a.kind) === enemyLane(b.id, b.kind);
+}
+
+/**
+ * Keep the enemies from driving into each other. Each one is held back to a
+ * distance of at least `(own length + leader length) / 2 + ENEMY_GAP` behind
+ * the nearest enemy ahead of it that blocks its lane.
+ *
+ * Enemies are settled from the one furthest along the path backwards, so a
+ * queue forms behind the leader instead of overlapping. A follower is never
+ * pushed behind where it stood at the start of the frame: `beforeMove` maps
+ * enemy id to that distance.
+ */
+export function enforceSpacing(enemies: Enemy[], beforeMove: Map<number, number>): void {
+  const order = enemies.filter((e) => e.alive).sort((a, b) => b.distance - a.distance);
+  for (let i = 0; i < order.length; i++) {
+    const follower = order[i];
+    // Nearest enemy ahead of it: everything closer in `order` drives further.
+    for (let j = i - 1; j >= 0; j--) {
+      const leader = order[j];
+      if (!blocksPath(follower, leader)) continue;
+      const gap = (ENEMIES[follower.kind].length + ENEMIES[leader.kind].length) / 2 + ENEMY_GAP;
+      const allowed = leader.distance - gap;
+      if (follower.distance <= allowed) break;
+      const floor = beforeMove.get(follower.id) ?? follower.distance;
+      follower.distance = Math.max(floor, allowed);
+      break;
+    }
+  }
+}
+
 function emptyEvents(): GameEvents {
   return {
     shots: [],
     kills: [],
+    bazookaShots: [],
     enemyShots: [],
     towersDestroyed: [],
     spawned: [],
@@ -84,6 +134,8 @@ export class Game {
     this.hpMultiplier = wave.hpMultiplier;
     this.spawner = new WaveSpawner(wave);
     this.phase = 'wave';
+    // Every squad is rearmed for the new wave.
+    this.buildings.reloadBazookas();
     return true;
   }
 
@@ -109,9 +161,11 @@ export class Game {
     }
 
     // 2. Move everyone that is still alive; count the leaks.
+    const beforeMove = new Map<number, number>();
     for (const enemy of this.enemies) {
       if (!enemy.alive) continue;
       const factor = wireEffect(enemy, this.buildings, this.map, step);
+      beforeMove.set(enemy.id, enemy.distance);
       moveEnemy(enemy, this.map, step, factor);
       if (enemy.reachedBase) {
         this.lives -= ENEMIES[enemy.kind].damageToBase;
@@ -119,14 +173,18 @@ export class Game {
       }
     }
 
+    // 2b. Hold the ones that caught up behind the ones in front of them.
+    enforceSpacing(this.enemies, beforeMove);
+
     // 3. Towers fire; every kill pays the wallet and the score.
-    const { shots, kills } = updateTowers(this.buildings, this.enemies, this.map, step);
+    const { shots, kills, bazookaShots } = updateTowers(this.buildings, this.enemies, this.map, step);
     for (const kill of kills) {
       this.wallet.earn(kill.reward);
       this.score.add(kill.reward);
     }
     events.shots = shots;
     events.kills = kills;
+    events.bazookaShots = bazookaShots;
 
     // 3b. Enemies return fire; killed this tick they are already dead.
     const { enemyShots, towersDestroyed } = updateEnemyAttacks(

@@ -41,6 +41,20 @@ describe('DECOR_LAYOUT', () => {
     }
   });
 
+  it('keeps decor_v2Base at least the sum of radii from every other building', () => {
+    // Other pairs may touch on purpose (a wreck parked by the town house),
+    // so the no-overlap rule is checked for the newest placement only.
+    const v2 = DECOR_LAYOUT.find((p) => p.key === 'decor_v2Base');
+    expect(v2).toBeDefined();
+    for (const p of DECOR_LAYOUT) {
+      if (p.key === 'decor_v2Base') continue;
+      const d = Math.hypot(v2!.x - p.x, v2!.z - p.z);
+      expect(d, `decor_v2Base and ${p.key} centres are ${d.toFixed(2)} apart`).toBeGreaterThanOrEqual(
+        v2!.radius + p.radius,
+      );
+    }
+  });
+
   it('uses only decor model keys', () => {
     const keys = new Set(DECOR_LAYOUT.map((p) => p.key));
     for (const key of keys) expect(key.startsWith('decor_')).toBe(true);

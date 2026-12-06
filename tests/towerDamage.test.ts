@@ -105,19 +105,19 @@ describe('repairCost', () => {
 
   it('scales with the missing fraction of health', () => {
     const tower = buildings.placeTower('mg', 1, 1, wallet)!;
-    // invested 50, maxHp 120, half damaged: 50 * 0.5 * 0.5 = 12.5 -> 13.
+    // invested 50, maxHp 120, half damaged: 50 * 0.25 * 0.5 = 6.25 -> 7.
     buildings.damageTower(tower, 60);
     expect(tower.hp).toBe(60);
     expect(repairCost(tower)).toBe(Math.ceil(50 * REPAIR_COST_RATE * 0.5));
-    expect(repairCost(tower)).toBe(13);
+    expect(repairCost(tower)).toBe(7);
   });
 
-  it('costs half the invested points when destroyed', () => {
+  it('costs a quarter of the invested points when destroyed', () => {
     const tower = buildings.placeTower('mg', 1, 1, wallet)!;
     buildings.damageTower(tower, 1000);
     expect(tower.hp).toBe(0);
     expect(repairCost(tower)).toBe(Math.max(1, Math.ceil(50 * REPAIR_COST_RATE * 1)));
-    expect(repairCost(tower)).toBe(25);
+    expect(repairCost(tower)).toBe(13);
   });
 
   it('costs at least 1 point for any damage', () => {
@@ -132,7 +132,7 @@ describe('repairTower', () => {
     const tower = buildings.placeTower('mg', 1, 1, wallet)!;
     buildings.damageTower(tower, 1000);
     const cost = repairCost(tower);
-    expect(cost).toBe(25);
+    expect(cost).toBe(13);
     const points = wallet.points;
 
     expect(buildings.repairTower(tower, wallet)).toBe(true);
@@ -144,10 +144,10 @@ describe('repairTower', () => {
   it('refuses without spending when the wallet is short', () => {
     const tower = buildings.placeTower('mg', 1, 1, wallet)!;
     buildings.damageTower(tower, 1000);
-    const poor = new Wallet(24);
+    const poor = new Wallet(12);
 
     expect(buildings.repairTower(tower, poor)).toBe(false);
-    expect(poor.points).toBe(24);
+    expect(poor.points).toBe(12);
     expect(tower.hp).toBe(0);
     expect(tower.destroyed).toBe(true);
   });
@@ -157,6 +157,38 @@ describe('repairTower', () => {
     const points = wallet.points;
     expect(buildings.repairTower(tower, wallet)).toBe(false);
     expect(wallet.points).toBe(points);
+  });
+});
+
+describe('rocket launcher', () => {
+  it('is built, upgraded twice and its splash kills a cluster', () => {
+    const tower = buildings.placeTower('rocket', 3, 4, wallet)!;
+    expect(tower.kind).toBe('rocket');
+    expect(tower.hp).toBe(TOWERS.rocket.levels[0].hp);
+    expect(wallet.points).toBe(10_000 - TOWERS.rocket.levels[0].cost);
+
+    expect(buildings.upgradeTower(tower, wallet)).toBe(true);
+    expect(buildings.upgradeTower(tower, wallet)).toBe(true);
+    expect(tower.level).toBe(2);
+    expect(tower.maxHp).toBe(TOWERS.rocket.levels[2].hp);
+    expect(buildings.upgradeCost(tower)).toBeNull();
+
+    // Three infantry packed within one splash radius of each other.
+    tower.cooldown = 0;
+    const enemies = [enemyAt(1, 2.5), enemyAt(2, 3), enemyAt(3, 3.5)];
+    const result = updateTowers(buildings, enemies, DEFAULT_MAP, 0.1);
+
+    expect(result.shots).toHaveLength(1);
+    expect(result.shots[0].towerKind).toBe('rocket');
+    expect(result.kills).toHaveLength(3);
+    expect(result.shots[0].splashRadius).toBe(TOWERS.rocket.levels[2].splashRadius);
+  });
+
+  it('reaches further than the howitzer', () => {
+    const rocket = TOWERS.rocket.levels[0].range;
+    const howitzer = TOWERS.howitzer.levels[0].range;
+    expect(rocket).toBeGreaterThan(howitzer);
+    expect(TOWERS.rocket.levels[0].cost).toBeGreaterThan(TOWERS.howitzer.levels[0].cost);
   });
 });
 

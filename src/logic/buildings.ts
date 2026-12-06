@@ -22,6 +22,10 @@ export interface Tower {
   maxHp: number;
   /** True once hp has reached 0; the tower stops firing until repaired. */
   destroyed: boolean;
+  /** Bazooka anti-tank shots left this wave; 0 for towers without one. */
+  bazookaShots: number;
+  /** Seconds until the bazooka can fire again. */
+  bazookaCooldown: number;
 }
 
 export interface Wire {
@@ -35,7 +39,7 @@ export interface Wire {
 export const SELL_REFUND_RATE = 0.6;
 
 /** Fraction of the invested points charged for a fully destroyed tower's repair. */
-export const REPAIR_COST_RATE = 0.5;
+export const REPAIR_COST_RATE = 0.25;
 
 /** Points to fully repair a tower. 0 when it is already at full health. */
 export function repairCost(tower: Tower): number {
@@ -95,6 +99,9 @@ export class Buildings {
       hp: TOWERS[kind].levels[0].hp,
       maxHp: TOWERS[kind].levels[0].hp,
       destroyed: false,
+      // A freshly built squad arrives with a full bazooka load.
+      bazookaShots: TOWERS[kind].levels[0].bazooka?.shotsPerWave ?? 0,
+      bazookaCooldown: 0,
     };
     this.towers.push(tower);
     return tower;
@@ -119,7 +126,16 @@ export class Buildings {
     const newMax = towerStats(tower).hp;
     tower.maxHp = newMax;
     tower.hp += newMax - oldMax;
+    // The upgraded squad is rearmed to the full load of its new level.
+    tower.bazookaShots = towerStats(tower).bazooka?.shotsPerWave ?? 0;
     return true;
+  }
+
+  /** Refill every tower's bazooka to its level's shots per wave (a new wave). */
+  reloadBazookas(): void {
+    for (const tower of this.towers) {
+      tower.bazookaShots = towerStats(tower).bazooka?.shotsPerWave ?? 0;
+    }
   }
 
   /** Pay to restore a tower to full health. False when nothing to repair or unaffordable. */

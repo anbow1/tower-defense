@@ -73,6 +73,24 @@ export interface EnemyShotEvent {
   to: Vec2;
 }
 
+/** A bazooka shot fired by an infantry squad at an armoured vehicle. */
+export interface BazookaShotEvent {
+  towerId: number;
+  targetId: number;
+  /** The firing tower's tile. */
+  x: number;
+  y: number;
+  /** The target's tile where the shot was aimed. */
+  tx: number;
+  ty: number;
+}
+
+/**
+ * Vehicle armour at or above which a squad spends a bazooka shot. Infantry
+ * and motorcycles (and light softskins) are not worth an anti-tank rocket.
+ */
+export const BAZOOKA_MIN_ARMOR = 8;
+
 /** A tower whose hit points reached zero from enemy fire. */
 export interface TowerDestroyedEvent {
   towerId: number;
@@ -101,6 +119,8 @@ export interface KillEvent {
 export interface CombatResult {
   shots: ShotEvent[];
   kills: KillEvent[];
+  /** Bazooka shots fired by squads this tick. */
+  bazookaShots: BazookaShotEvent[];
 }
 
 /**
@@ -119,9 +139,42 @@ export function applyHit(enemy: Enemy, damage: number, penetration: number): boo
 }
 
 /**
+ * The vehicle a squad's bazooka should shoot: alive, a vehicle with armor at
+ * least `BAZOOKA_MIN_ARMOR`, and within `range`. The highest armor goes
+ * first; ties break on the one furthest along the path, then the lower id.
+ */
+export function findBazookaTarget(
+  tower: Tower,
+  enemies: Enemy[],
+  map: GameMap,
+  range: number,
+): Enemy | null {
+  let best: Enemy | null = null;
+
+  for (const enemy of enemies) {
+    if (!enemy.alive) continue;
+    if (!ENEMIES[enemy.kind].isVehicle) continue;
+    if (enemy.armor < BAZOOKA_MIN_ARMOR) continue;
+    if (distance(enemyPosition(enemy, map), tower) > range) continue;
+    if (
+      best === null ||
+      enemy.armor > best.armor ||
+      (enemy.armor === best.armor &&
+        (enemy.distance > best.distance ||
+          (enemy.distance === best.distance && enemy.id < best.id)))
+    ) {
+      best = enemy;
+    }
+  }
+
+  return best;
+}
+
+/**
  * Advance every tower by `dt` and fire whatever is ready. Each tower fires at
  * most once per call. Splash towers hurt everyone near the target, and each
- * victim is measured against its own armor.
+ * victim is measured against its own armor. A squad's bazooka runs on its own
+ * cadence and its own per-wave ammo, independent of the rifles.
  */
 export function updateTowers(
   buildings: Buildings,
@@ -131,10 +184,43 @@ export function updateTowers(
 ): CombatResult {
   const shots: ShotEvent[] = [];
   const kills: KillEvent[] = [];
+  const bazookaShots: BazookaShotEvent[] = [];
 
   for (const tower of buildings.towers) {
     if (tower.destroyed) continue;
     tower.cooldown = Math.max(0, tower.cooldown - dt);
+    tower.bazookaCooldown = Math.max(0, tower.bazookaCooldown - dt);
+
+    // Bazooka: only squads have one; it fires at armoured vehicles on its
+    // own reload, spending one of the wave's limited shots.
+    const bazooka = towerStats(tower).bazooka;
+    if (bazooka && tower.bazookaShots > 0 && tower.bazookaCooldown <= 0) {
+      const vehicle = findBazookaTarget(tower, enemies, map, bazooka.range);
+      if (vehicle) {
+        const vehiclePos = enemyPosition(vehicle, map);
+        bazookaShots.push({
+          towerId: tower.id,
+          targetId: vehicle.id,
+          x: tower.x,
+          y: tower.y,
+          tx: vehiclePos.x,
+          ty: vehiclePos.y,
+        });
+        tower.bazookaShots -= 1;
+        tower.bazookaCooldown = bazooka.reload;
+        if (applyHit(vehicle, bazooka.damage, bazooka.penetration)) {
+          tower.kills += 1;
+          kills.push({
+            enemyId: vehicle.id,
+            enemyKind: vehicle.kind,
+            towerId: tower.id,
+            reward: ENEMIES[vehicle.kind].reward,
+            position: enemyPosition(vehicle, map),
+          });
+        }
+      }
+    }
+
     if (tower.cooldown > 0) continue;
 
     const target = findTarget(tower, enemies, map);
@@ -166,7 +252,7 @@ export function updateTowers(
     }
   }
 
-  return { shots, kills };
+  return { shots, kills, bazookaShots };
 }
 
 /**

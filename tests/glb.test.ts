@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { readGlb, isDescendant } from './helpers/glb';
 
-const TOWERS = ['mg', 'mortar', 'atGun', 'howitzer'].flatMap((kind) =>
+const TOWERS = ['mg', 'mortar', 'atGun', 'howitzer', 'rocket'].flatMap((kind) =>
   [0, 1, 2].map((level) => `${kind}_${level}`),
 );
 

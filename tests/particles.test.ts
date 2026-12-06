@@ -172,6 +172,7 @@ describe('Effects particles', () => {
     return {
       shots,
       kills: [],
+      bazookaShots: [],
       enemyShots: [],
       towersDestroyed: [],
       spawned: [],

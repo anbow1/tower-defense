@@ -8,11 +8,14 @@ import type { BuildController, Tool } from './buildController';
 
 /** Build bar entries in hotbar order, with short display names. */
 const BUILD_BAR: ReadonlyArray<{ tool: Exclude<Tool, null>; key: string; name: string; cost: number }> = [
+  // First because it is the cheapest; its hotkey stays Digit7.
+  { tool: 'squad', key: '7', name: 'Infantry squad', cost: TOWERS.squad.levels[0].cost },
   { tool: 'mg', key: '1', name: 'MG nest', cost: TOWERS.mg.levels[0].cost },
   { tool: 'mortar', key: '2', name: 'Mortar', cost: TOWERS.mortar.levels[0].cost },
   { tool: 'atGun', key: '3', name: 'AT gun', cost: TOWERS.atGun.levels[0].cost },
   { tool: 'howitzer', key: '4', name: 'Howitzer', cost: TOWERS.howitzer.levels[0].cost },
   { tool: 'wire', key: '5', name: 'Barbed wire', cost: BARBED_WIRE.cost },
+  { tool: 'rocket', key: '6', name: 'Rocket launcher', cost: TOWERS.rocket.levels[0].cost },
 ];
 
 const PHASE_TEXT: Record<GamePhase, string> = {
@@ -24,7 +27,7 @@ const PHASE_TEXT: Record<GamePhase, string> = {
 
 const HELP_TEXT =
   'WASD: move  Q/E: rotate  Right mouse: orbit  Shift+drag / middle mouse: pan  ' +
-  'Wheel: zoom  Space: next wave  1-5: build  U: upgrade  X: sell  R: repair  Esc: cancel';
+  'Wheel: zoom  Space: next wave  1-7: build  U: upgrade  X: sell  R: repair  Esc: cancel';
 
 /** How long a transient message stays on screen, in milliseconds. */
 const MESSAGE_MS = 2500;
@@ -62,6 +65,8 @@ export class Hud {
   private readonly panelHpText: Text;
   private readonly panelDestroyed: HTMLElement;
   private readonly panelKills: HTMLElement;
+  /** Bazooka ammo row; only shown for an infantry squad. */
+  private readonly panelBazooka: HTMLElement;
   private readonly upgradeButton: HTMLButtonElement;
   private readonly repairButton: HTMLButtonElement;
   private readonly sellButton: HTMLButtonElement;
@@ -122,6 +127,8 @@ export class Hud {
     this.panelDestroyed = this.make('span', 'hud-destroyed', hpRow, ' DESTROYED');
     this.panelDestroyed.style.display = 'none';
     this.panelKills = this.make('div', 'hud-panel-row', this.panel);
+    this.panelBazooka = this.make('div', 'hud-panel-row', this.panel);
+    this.panelBazooka.style.display = 'none';
     this.upgradeButton = this.make('button', '', this.panel);
     this.repairButton = this.make('button', '', this.panel);
     this.sellButton = this.make('button', '', this.panel);
@@ -228,7 +235,7 @@ export class Hud {
     const key = tower
       ? `${tower.id}:${tower.level}:${tower.kills}:${Math.ceil(tower.hp)}:${tower.destroyed}:${
           this.controller.isSellPending() ? 1 : 0
-        }`
+        }:${tower.bazookaShots}`
       : '';
     if (key !== this.lastPanelKey) {
       this.lastPanelKey = key;
@@ -255,6 +262,14 @@ export class Hud {
     this.panelName.textContent = TOWERS[tower.kind].name;
     this.panelLevel.textContent = `Level ${tower.level + 1}`;
     this.panelKills.textContent = `Kills: ${tower.kills}`;
+
+    // Only the infantry squad carries a bazooka.
+    if (TOWERS[tower.kind].levels[tower.level].bazooka) {
+      this.panelBazooka.style.display = '';
+      this.panelBazooka.textContent = `Bazooka: ${tower.bazookaShots} left`;
+    } else {
+      this.panelBazooka.style.display = 'none';
+    }
 
     const hpText = `HP ${Math.ceil(tower.hp)} / ${tower.maxHp}`;
     if (this.panelHpText.nodeValue !== hpText) this.panelHpText.nodeValue = hpText;

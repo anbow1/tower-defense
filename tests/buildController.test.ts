@@ -265,6 +265,14 @@ describe('BuildController', () => {
       expect(controller.handleKey(`Digit${i + 1}`)).toBe('');
       expect(controller.tool).toBe(kind);
     });
+    // Digit5 is still the wire, the rocket launcher moved to Digit6.
+    expect(controller.handleKey('Digit5')).toBe('');
+    expect(controller.tool).toBe('wire');
+    expect(controller.handleKey('Digit6')).toBe('');
+    expect(controller.tool).toBe('rocket');
+    // The infantry squad keeps the free Digit7.
+    expect(controller.handleKey('Digit7')).toBe('');
+    expect(controller.tool).toBe('squad');
   });
 
   it('Space starts the next wave and announces it', () => {

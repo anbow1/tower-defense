@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Game } from '../logic/game';
-import { enemyPosition } from '../logic/enemy';
+import { enemyLane, enemyPosition } from '../logic/enemy';
 import { pathTiles } from '../logic/map';
 import type { GameMap, Vec2 } from '../logic/map';
 import { TILE, headingAt, tileToWorld } from './coords';
@@ -25,12 +25,16 @@ const INFANTRY_BASE_SPEED = 1.2;
 /** Seconds a corpse stays in the scene after its death clip has finished. */
 const CORPSE_LINGER = 4;
 
+/** Sideways lane offset (world units) of an enemy of `kind` with id `id`. */
+const LANE_OFFSETS = [-0.9, 0, 0.9];
+
 /**
- * Sideways lane offset (world units) for enemy `id`, so enemies sharing a
- * road stretch do not drive through each other. Deterministic per id.
+ * Sideways lane offset (world units) for enemy `id` of `kind`, so enemies
+ * sharing a road stretch do not drive through each other. Deterministic per
+ * id; heavy vehicles always take the middle lane.
  */
-export function laneOffset(id: number): number {
-  return [-0.9, 0, 0.9][((id * 7) % 3 + 3) % 3];
+export function laneOffset(id: number, kind: EnemyKind): number {
+  return LANE_OFFSETS[enemyLane(id, kind)];
 }
 
 // Enemy health bars: a dark background plane and a coloured foreground plane
@@ -343,7 +347,7 @@ export class World {
       // so enemies in the same stretch drive in separate lanes. The left
       // normal of (cos h, -sin h) is (sin h, cos h); re-sample the ground at
       // the shifted point so the model stays on the surface.
-      const off = laneOffset(enemy.id);
+      const off = laneOffset(enemy.id, enemy.kind);
       w.x += Math.sin(h) * off;
       w.z += Math.cos(h) * off;
       w.y = groundHeight(w.x, w.z);

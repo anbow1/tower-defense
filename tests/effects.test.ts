@@ -56,6 +56,7 @@ describe('Effects', () => {
     return {
       shots,
       kills,
+      bazookaShots: [],
       enemyShots: [],
       towersDestroyed: [],
       spawned: [],
@@ -124,6 +125,7 @@ describe('Effects', () => {
     const events: GameEvents = {
       shots: [],
       kills: [],
+      bazookaShots: [],
       enemyShots: [],
       towersDestroyed: [{ towerId: tower!.id, towerKind: 'mg', x: 4, y: 6, enemyId: 1 }],
       spawned: [],

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  ENEMY_GAP,
   Game,
   MAX_WAVES,
   START_LIVES,
@@ -9,6 +10,8 @@ import {
 import type { GameEvents, GamePhase } from '../src/logic/game';
 import { ENEMIES } from '../src/logic/data';
 import { buildWave } from '../src/logic/waves';
+import { createEnemy } from '../src/logic/enemy';
+import type { Enemy } from '../src/logic/enemy';
 import { pathTiles } from '../src/logic/map';
 
 const STEP = 0.1;
@@ -35,6 +38,69 @@ function waveTotals(n: number): { count: number; damage: number } {
   }
   return { count, damage };
 }
+
+/** A game already in the wave phase with exactly these enemies on the field. */
+function fieldWith(...enemies: Enemy[]): Game {
+  const game = new Game();
+  game.phase = 'wave';
+  game.enemies = enemies;
+  return game;
+}
+
+describe('vehicle spacing', () => {
+  /** Bumper-to-bumper gap two kinds of enemy keep on the road. */
+  function gapBetween(a: Enemy, b: Enemy): number {
+    return (ENEMIES[a.kind].length + ENEMIES[b.kind].length) / 2 + ENEMY_GAP;
+  }
+
+  it('keeps two tanks on the same lane a body length apart', () => {
+    // A Maus (slow, long) with a Panzer II catching it up from behind; both
+    // are heavy, so both drive in the middle lane.
+    const lead = createEnemy(1, 'maus');
+    lead.distance = 10;
+    const follower = createEnemy(2, 'lightTank');
+    follower.distance = 10 - gapBetween(lead, follower) + 0.01;
+    const game = fieldWith(lead, follower);
+    const gap = gapBetween(lead, follower);
+
+    let previous = follower.distance;
+    for (let i = 0; i < 300; i++) {
+      game.update(0.1);
+      expect(lead.distance - follower.distance).toBeGreaterThanOrEqual(gap - 1e-9);
+      // Nobody is ever pushed back along the road.
+      expect(follower.distance).toBeGreaterThanOrEqual(previous);
+      previous = follower.distance;
+    }
+    expect(lead.alive).toBe(true);
+    expect(lead.distance).toBeGreaterThan(10);
+  });
+
+  it('never pushes an enemy back to make room, even inside its leader', () => {
+    const lead = createEnemy(1, 'maus');
+    lead.distance = 10;
+    // Already a little closer than the gap allows before the frame starts.
+    const stuck = createEnemy(2, 'lightTank');
+    stuck.distance = 10 - gapBetween(lead, stuck) + 0.15;
+    const game = fieldWith(lead, stuck);
+    const before = stuck.distance;
+
+    game.update(0.1);
+    // Held where it stood: a plain clamp would have dragged it back to
+    // leader.distance - gap, behind where it began the frame.
+    expect(stuck.distance).toBe(before);
+  });
+
+  it('lets a lighter unit in another lane drive past a slower one', () => {
+    // id 0 and id 1 sit in different lanes, and neither is heavy.
+    const lead = createEnemy(0, 'infantry');
+    lead.distance = 2;
+    const follower = createEnemy(1, 'motorcycle');
+    const game = fieldWith(lead, follower);
+
+    for (let i = 0; i < 50; i++) game.update(0.1);
+    expect(follower.distance).toBeGreaterThan(lead.distance);
+  });
+});
 
 describe('Game', () => {
   it('starts with points, lives, no wave and the building phase', () => {
@@ -138,6 +204,7 @@ describe('Game', () => {
     expect(game.update(0.1)).toEqual({
       shots: [],
       kills: [],
+      bazookaShots: [],
       enemyShots: [],
       towersDestroyed: [],
       spawned: [],

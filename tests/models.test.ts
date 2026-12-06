@@ -10,7 +10,7 @@ import { DECOR_KEYS, ENEMY_KINDS, ModelLibrary, allModelKeys, towerModelKey } fr
 import { ENEMY_SCALE, World } from '../src/render/world';
 
 const MODELS_DIR = fileURLToPath(new URL('../public/models/', import.meta.url));
-const TOWER_KINDS: TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer'];
+const TOWER_KINDS: TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer', 'rocket'];
 
 /** A minimal stand-in for a loaded .glb: a group with a turret and a barrel. */
 function makeTigerTemplate(): THREE.Group {
@@ -58,10 +58,10 @@ function makeSkinnedTemplate(): THREE.Group {
 }
 
 describe('allModelKeys', () => {
-  it('lists 22 unique keys', () => {
+  it('lists 25 unique keys', () => {
     const keys = allModelKeys();
-    expect(keys).toHaveLength(22);
-    expect(new Set(keys).size).toBe(22);
+    expect(keys).toHaveLength(25);
+    expect(new Set(keys).size).toBe(25);
   });
 
   it('has a .glb file in public/models for every key', () => {
@@ -72,9 +72,9 @@ describe('allModelKeys', () => {
 });
 
 describe('DECOR_KEYS', () => {
-  it('lists the five scenery keys, none of them a game key', () => {
-    expect(DECOR_KEYS).toHaveLength(5);
-    expect(new Set(DECOR_KEYS).size).toBe(5);
+  it('lists the six scenery keys, none of them a game key', () => {
+    expect(DECOR_KEYS).toHaveLength(6);
+    expect(new Set(DECOR_KEYS).size).toBe(6);
     for (const key of DECOR_KEYS) {
       expect(allModelKeys()).not.toContain(key);
       expect(existsSync(path.join(MODELS_DIR, `${key}.glb`)), `${key}.glb is missing`).toBe(true);
