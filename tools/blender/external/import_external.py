@@ -385,7 +385,9 @@ def _keys(config):
     if not args:
         _fail('usage: ... --python import_external.py -- <key> [<key> ...] | --all')
     if '--all' in args:
-        return list(config)
+        # The selftest entry is a smoke test run by key on demand; --all must
+        # not write public/models/selftest.glb as a stray model file.
+        return [key for key in config if not key.startswith('selftest')]
     unknown = [key for key in args if key not in config]
     if unknown:
         _fail(f'unknown model key(s): {", ".join(unknown)}; known: {", ".join(config)}')

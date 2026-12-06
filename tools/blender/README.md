@@ -5,8 +5,21 @@
 
 ## Commands
 
-- Build one model: `"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --python tools\blender\infantry.py`
+- Build one model: `"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --python tools\blender\<script>.py`
 - Build all models: `npm run models` (set `BLENDER` env var to override the Blender path)
+
+`npm run models` runs, in order: `wire.py` (the only procedural model still
+built from scratch), then the external model scripts
+(`external/import_external.py --all`, `external/towers_external.py`,
+`external/infantry_anim.py`). The external scripts need the downloaded source
+models in `tools/blender/external/downloads/` (not in git); if that folder is
+missing they are skipped with a notice instead of failing.
+
+The old procedural scripts (`infantry.py`, `tanks.py`, `halftrack.py`,
+`motorcycle.py`, `artillery.py`, `towers.py`) are kept only as fallbacks and
+are **no longer run** by `npm run models`; the external models replaced them.
+They can still be run by hand with the one-model command above, e.g.
+`blender --background --python tools\blender\tanks.py`.
 
 ## Conventions
 
@@ -55,8 +68,9 @@ as the generated models.
 
    Mesh objects with 2 or fewer triangles (stray ground planes) are always deleted.
 3. Run `"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --python tools\blender\external\import_external.py -- <key>`
-   (or `-- --all` for every entry). It writes `<outDir>/<key>.glb` (default
-   `public/models/<key>.glb`) and regenerates `public/models/CREDITS.md`.
+   (or `-- --all` for every entry; `--all` skips the `selftest` entry). It
+   writes `<outDir>/<key>.glb` (default `public/models/<key>.glb`) and
+   regenerates `public/models/CREDITS.md`.
 4. Check the result in the game: right size, right way up, front to +X, turret
    turning around the right point.
 
