@@ -26,14 +26,37 @@ as the generated models.
 
 1. Put the downloaded file in `tools/blender/external/downloads/` (kept out of git).
 2. Add an entry to `tools/blender/external/models.json`, keyed by the game model
-   key: `file` (path relative to that json), `length` (wanted size along X in
-   game units), `yaw` (degrees around Z so the front points to +X), `maxTris`
-   (triangle budget), `credit` (author, license, URL). Add `turret` and `barrel`
-   when the model has parts that aim: case-insensitive substrings of the object
-   names in the source file.
+   key. Required: `file` (path relative to that json) and exactly one of
+   `length` (wanted size along X in game units) or `height` (wanted size along Z);
+   if both are given, `height` wins. Also `yaw` (degrees around Z so the front
+   points to +X), `maxTris` (triangle budget), `credit` (author, license, URL).
+
+   Optional fields:
+   - `turret` / `barrel`: case-insensitive substrings of the object names for the
+     parts that aim. If one is set but no mesh matches it, a warning is printed and
+     the model is built without that part.
+   - `exclude`: list of case-insensitive substrings; mesh objects whose name
+     contains any of them are deleted right after import.
+   - `rotate`: `[x, y, z]` Euler degrees applied to the whole model about the world
+     origin before `yaw`, for models delivered tilted.
+   - `pose`: map of bone-name substring (case-sensitive) to `[x, y, z]` degrees,
+     added to the matching pose bones of every armature before the armature
+     modifiers are baked into the mesh. Rigged models always get their armature
+     modifiers applied, posed or not.
+   - `outDir`: output directory relative to the repo root (default `public/models`);
+     the folder is created if missing.
+   - `maxTexture`: longest image side in pixels kept in the output; bigger
+     textures are downscaled to fit (default 1024). Small on-screen props like
+     infantry can go lower, e.g. 512.
+   - `imageFormat`: texture format written by the glTF exporter: `JPEG`
+     (default, smallest files, no alpha channel), `WEBP` (keeps alpha, smaller
+     than PNG) or `AUTO` (exporter decides, e.g. PNG when alpha is present).
+     JPEG quality is fixed at 85.
+
+   Mesh objects with 2 or fewer triangles (stray ground planes) are always deleted.
 3. Run `"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --python tools\blender\external\import_external.py -- <key>`
-   (or `-- --all` for every entry). It writes `public/models/<key>.glb` and
-   regenerates `public/models/CREDITS.md`.
+   (or `-- --all` for every entry). It writes `<outDir>/<key>.glb` (default
+   `public/models/<key>.glb`) and regenerates `public/models/CREDITS.md`.
 4. Check the result in the game: right size, right way up, front to +X, turret
    turning around the right point.
 

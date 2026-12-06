@@ -1,0 +1,9 @@
+- lightTank: [Panzer II Light Tank - Toshueyi](https://sketchfab.com/3d-models/panzer-ii-light-tank-toshueyi-e237b8939e4343aba3b9c55afed86321) by Joanthan To, CC BY 4.0
+- mediumTank: [Panzer IV Medium Tank - Toshueyi](https://sketchfab.com/3d-models/panzer-iv-medium-tank-toshueyi-14c74d148326448c8edb5fee81be3894) by Joanthan To, CC BY 4.0
+- tiger: [low-poly PzKpfw VI Tiger I](https://sketchfab.com/3d-models/low-poly-pzkpfw-vi-tiger-i-0fa4787da49a4799ba1e39508b45c2a5) by D.U., CC BY 4.0
+- kingTiger: [Tiger II](https://sketchfab.com/3d-models/tiger-ii-56ab5ce73c2e4212b82e7c0cc4afa2a8) by Herdyn, CC BY 4.0
+- maus: [Maus](https://sketchfab.com/3d-models/maus-eccc7cd93dc24b6094d65ac4eec9d6c9) by JUSTGAME, CC BY 4.0
+- halftrack: [SDKFZ 251](https://sketchfab.com/3d-models/sdkfz-251-f1ef76c3419e49de9360fdcf4973aab3) by Applepie68905, CC BY 4.0
+- artillery: [Flak 88](https://sketchfab.com/3d-models/flak-88-9964ac04156c44faa1b0a6df48308e8e) by shamanoff, CC BY 4.0
+- motorcycle: [Zündapp KS 750](https://sketchfab.com/3d-models/zundapp-ks-750-928847ca88d746dfaf27a5e296ef71a1) by assg709, CC BY 4.0
+- infantry: [WW2 Panzergrenadier 2k](https://sketchfab.com/3d-models/ww2-panzergrenadier-2k-cc0-6a104431bcb8400080b79446ec019696) by britdawgmasterfunk, CC BY 4.0

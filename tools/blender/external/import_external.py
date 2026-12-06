@@ -29,10 +29,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 from common import (  # noqa: E402
-    empty, export_glb, join, parent, reset_scene, triangle_count)
+    empty, join, parent, reset_scene, triangle_count)
 
-# Longest image side kept in the exported .glb; bigger ones are downscaled.
-MAX_IMAGE_SIDE = 1024
+# Longest image side kept in the exported .glb unless a models.json entry
+# overrides it with "maxTexture"; bigger images are downscaled.
+DEFAULT_MAX_TEXTURE = 1024
+# JPEG quality passed to the glTF exporter when textures go out as JPEG.
+JPEG_QUALITY = 85
+# Formats accepted for the per-entry "imageFormat" field.
+IMAGE_FORMATS = ('AUTO', 'JPEG', 'WEBP')
 
 
 def _fail(message):
@@ -76,7 +81,61 @@ def _import(path):
         _fail(f'unsupported file type {extension!r}: {path}')
 
 
-def _prepare():
+def _exclude(needles):
+    """Delete mesh objects whose name contains any needle (case-insensitive)."""
+    needles = [n.lower() for n in needles if n]
+    if not needles:
+        return
+    for obj in list(bpy.data.objects):
+        if obj.type != 'MESH':
+            continue
+        low = obj.name.lower()
+        if any(n in low for n in needles):
+            print(f'excluding {obj.name}')
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def _drop_tiny_meshes():
+    """Delete mesh objects with 2 or fewer triangles, e.g. stray ground planes."""
+    for obj in list(bpy.data.objects):
+        if obj.type != 'MESH':
+            continue
+        mesh = obj.data
+        mesh.calc_loop_triangles()
+        tris = len(mesh.loop_triangles)
+        if tris <= 2:
+            print(f'dropping tiny mesh {obj.name} ({tris} triangles)')
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def _apply_armatures(meshes, pose):
+    """Set pose-bone rotations, then bake every armature modifier into its mesh.
+
+    Runs before non-mesh objects (armatures) are deleted so the pose sticks.
+    The modifier is applied even when no `pose` is given, otherwise the mesh
+    would snap back to its bind pose once the armature is removed.
+    """
+    if pose:
+        for obj in bpy.data.objects:
+            if obj.type != 'ARMATURE':
+                continue
+            for needle, deltas in pose.items():
+                for pbone in obj.pose.bones:
+                    if needle in pbone.name:  # case-sensitive substring match
+                        pbone.rotation_mode = 'XYZ'
+                        pbone.rotation_euler = (
+                            pbone.rotation_euler[0] + math.radians(deltas[0]),
+                            pbone.rotation_euler[1] + math.radians(deltas[1]),
+                            pbone.rotation_euler[2] + math.radians(deltas[2]),
+                        )
+    for obj in meshes:
+        for mod in list(obj.modifiers):
+            if mod.type == 'ARMATURE':
+                _select([obj])
+                bpy.ops.object.modifier_apply(modifier=mod.name)
+
+
+def _prepare(cfg):
     """Unparent, bake transforms, drop non-mesh objects; return the meshes."""
     meshes = [obj for obj in bpy.data.objects if obj.type == 'MESH']
     if not meshes:
@@ -88,6 +147,7 @@ def _prepare():
             obj.hide_set(False)
         except RuntimeError:
             pass  # not in the current view layer, nothing to unhide
+    _apply_armatures(meshes, cfg.get('pose') or {})
     _select(meshes)
     bpy.ops.object.parent_clear(type='CLEAR_KEEP_TRANSFORM')
     _apply_transforms(meshes)
@@ -132,6 +192,15 @@ def _rotate(objects, degrees):
         obj.matrix_world = spin @ obj.matrix_world
 
 
+def _rotate_euler(objects, degrees):
+    """Rotate every object about the world origin by an XYZ Euler angle."""
+    rx, ry, rz = (math.radians(d) for d in degrees)
+    rot = (Matrix.Rotation(rz, 4, 'Z') @ Matrix.Rotation(ry, 4, 'Y')
+           @ Matrix.Rotation(rx, 4, 'X'))
+    for obj in objects:
+        obj.matrix_world = rot @ obj.matrix_world
+
+
 def _world_bounds(objects):
     """World-space (min, max) corner over the bounding boxes of objects."""
     mins, maxs = Vector((math.inf, math.inf, math.inf)), Vector((-math.inf, -math.inf, -math.inf))
@@ -143,13 +212,14 @@ def _world_bounds(objects):
     return mins, maxs
 
 
-def _fit(objects, length):
-    """Scale so the X extent is `length`, then center on X/Y and ground on Z."""
+def _fit(objects, axis, target):
+    """Scale so the `axis` extent is `target`, then center on X/Y and ground on Z."""
     mins, maxs = _world_bounds(objects)
     extent = maxs - mins
-    if extent.x <= 0.0:
-        _fail('the model has no extent along X, cannot scale it')
-    scale = length / extent.x
+    span = getattr(extent, axis)
+    if span <= 0.0:
+        _fail(f'the model has no extent along {axis.upper()}, cannot scale it')
+    scale = target / span
     for obj in objects:
         obj.matrix_world = Matrix.Scale(scale, 4) @ obj.matrix_world
     mins, maxs = _world_bounds(objects)
@@ -173,18 +243,27 @@ def _decimate(objects, max_tris):
     return before, triangle_count()
 
 
-def _shrink_images():
-    """Downscale every image bigger than MAX_IMAGE_SIDE, keeping the aspect."""
+def _shrink_images(max_side):
+    """Downscale every image whose longest side is over max_side, keeping aspect.
+
+    After scaling, image.pack() re-packs the scaled pixels. Images imported
+    from a .glb carry their original packed data, which the exporter would
+    otherwise write out instead of the scaled copy.
+    """
     for image in bpy.data.images:
         width, height = image.size
         longest = max(width, height)
-        if longest <= MAX_IMAGE_SIDE:
+        if longest <= max_side:
             continue
-        factor = MAX_IMAGE_SIDE / longest
+        factor = max_side / longest
         try:
             image.scale(max(1, round(width * factor)), max(1, round(height * factor)))
         except RuntimeError:
-            pass  # generated or locked image, nothing to rescale
+            continue  # generated or locked image, nothing to rescale
+        try:
+            image.pack()
+        except RuntimeError:
+            pass  # e.g. generated image; the exporter still uses the pixels
 
 
 def _assemble(body, turret, barrel, out_name):
@@ -205,31 +284,83 @@ def _assemble(body, turret, barrel, out_name):
     return root
 
 
+def _warn_missing(key, part, needle, group):
+    """Warn when a turret/barrel needle matches no mesh; carry on without it."""
+    if needle and not group:
+        print(f'warning: {key}: no mesh matches {part} {needle!r}, '
+              f'continuing without it', file=sys.stderr)
+
+
+def _export_glb(name, out_dir, parts, image_format='JPEG'):
+    """Export the parts to <repo>/<out_dir>/<name>.glb, like common.export_glb."""
+    repo = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+    out_dir = os.path.normpath(os.path.join(repo, out_dir))
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, f'{name}.glb')
+    mins, maxs = _world_bounds(parts)
+    extent = maxs - mins
+    print(f'exporting {name}: {triangle_count()} triangles, '
+          f'bounds {extent.x:.3f} x {extent.y:.3f} x {extent.z:.3f}')
+    bpy.ops.export_scene.gltf(
+        filepath=path,
+        export_format='GLB',
+        export_yup=True,
+        export_apply=True,
+        use_selection=False,
+        export_image_format=image_format,
+        export_jpeg_quality=JPEG_QUALITY,
+    )
+    return path
+
+
 def process(key, cfg):
-    """Import one models.json entry and export public/models/<out>.glb."""
-    for field in ('file', 'length'):
-        if field not in cfg:
-            _fail(f'{key}: models.json entry has no "{field}"')
+    """Import one models.json entry and export <outDir>/<out>.glb."""
+    if 'file' not in cfg:
+        _fail(f'{key}: models.json entry has no "file"')
+    has_length = 'length' in cfg
+    has_height = 'height' in cfg
+    if not has_length and not has_height:
+        _fail(f'{key}: models.json entry needs "length" or "height"')
+    # Exactly one is required; when both are given, height wins.
+    if has_height:
+        fit_axis, fit_target = 'z', float(cfg['height'])
+    else:
+        fit_axis, fit_target = 'x', float(cfg['length'])
     source = os.path.normpath(os.path.join(HERE, cfg['file']))
     if not os.path.isfile(source):
         _fail(f'{key}: source file not found: {source}')
+    max_texture = int(cfg.get('maxTexture') or DEFAULT_MAX_TEXTURE)
+    if max_texture <= 0:
+        _fail(f'{key}: maxTexture must be a positive number of pixels')
+    image_format = cfg.get('imageFormat') or 'JPEG'
+    if image_format not in IMAGE_FORMATS:
+        _fail(f'{key}: imageFormat must be one of {", ".join(IMAGE_FORMATS)}, '
+              f'got {image_format!r}')
     reset_scene()
     _import(source)
-    meshes = _prepare()
+    _exclude(cfg.get('exclude') or [])
+    _drop_tiny_meshes()
+    meshes = _prepare(cfg)
     turret_group, barrel_group, body_group = _group(meshes, cfg)
+    _warn_missing(key, 'turret', cfg.get('turret'), turret_group)
+    _warn_missing(key, 'barrel', cfg.get('barrel'), barrel_group)
     body = _join(body_group, 'body')
     turret = _join(turret_group, 'turret')
     barrel = _join(barrel_group, 'barrel')
     parts = [part for part in (body, turret, barrel) if part is not None]
     if not parts:
         _fail(f'{key}: no mesh objects left after the import')
+    if cfg.get('rotate'):
+        _rotate_euler(parts, cfg['rotate'])
     _rotate(parts, cfg.get('yaw', 0))
-    _fit(parts, cfg['length'])
+    _fit(parts, fit_axis, fit_target)
     _apply_transforms(parts)
     tris_before, tris_after = _decimate(parts, cfg.get('maxTris') or 0)
-    _shrink_images()
-    _assemble(body, turret, barrel, cfg.get('out') or key)
-    export_glb(cfg.get('out') or key)
+    _shrink_images(max_texture)
+    out_name = cfg.get('out') or key
+    _assemble(body, turret, barrel, out_name)
+    _export_glb(out_name, cfg.get('outDir') or 'public/models', parts,
+                image_format=image_format)
     mins, maxs = _world_bounds(parts)
     extent = maxs - mins
     print(f'{key}: {tris_before} -> {tris_after} triangles, '
