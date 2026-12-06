@@ -3,6 +3,10 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { readGlb, isDescendant } from './helpers/glb';
 
+const TOWERS = ['mg', 'mortar', 'atGun', 'howitzer'].flatMap((kind) =>
+  [0, 1, 2].map((level) => `${kind}_${level}`),
+);
+
 const KINDS = [
   'infantry',
   'halftrack',
@@ -13,6 +17,8 @@ const KINDS = [
   'tiger',
   'kingTiger',
   'maus',
+  ...TOWERS,
+  'wire',
 ];
 
 const TANKS = ['lightTank', 'mediumTank', 'tiger', 'kingTiger', 'maus'];
@@ -48,7 +54,7 @@ describe('generated glb models', () => {
 });
 
 describe('gun mounts', () => {
-  for (const kind of ['halftrack', 'artillery', ...TANKS]) {
+  for (const kind of ['halftrack', 'artillery', ...TANKS, ...TOWERS]) {
     it(`${kind} has turret and barrel nodes with barrel under turret`, () => {
       const gltf = readGlb(path.join('public', 'models', `${kind}.glb`));
       const names = (gltf.nodes ?? []).map((n: any) => n.name);
