@@ -70,7 +70,7 @@ async function start(): Promise<void> {
       overrides = EMBEDDED_MODELS;
     }
     models = await loadModelLibrary(
-      '/models/',
+      `${import.meta.env.BASE_URL}models/`,
       (loaded) => {
         loading.textContent = `Loading models... ${loaded} / ${total}`;
       },
