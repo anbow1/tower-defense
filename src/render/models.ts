@@ -18,6 +18,15 @@ export const ENEMY_KINDS: EnemyKind[] = [
 
 const TOWER_KINDS: TowerKind[] = ['mg', 'mortar', 'atGun', 'howitzer'];
 
+/** Scenery model keys: war-damaged buildings placed around the battlefield. */
+export const DECOR_KEYS = [
+  'decor_church',
+  'decor_frenchHouse',
+  'decor_townHouse',
+  'decor_forestRuin',
+  'decor_wreck',
+];
+
 /** Highest tower level that has a model file. */
 const MAX_TOWER_LEVEL = 2;
 
@@ -81,14 +90,27 @@ export class ModelLibrary {
   wire(): THREE.Object3D {
     return this.instantiate('wire', createWirePlaceholder);
   }
+
+  /**
+   * A copy of the scenery model for `key`, or null when it is not loaded.
+   * Scenery has no placeholder: a missing building is simply not drawn.
+   */
+  decor(key: string): THREE.Object3D | null {
+    const template = this.templates.get(key);
+    if (!template) return null;
+    const clone = template.clone(true);
+    clone.name = key;
+    return clone;
+  }
 }
 
 /**
  * Loads every model file in parallel from `baseUrl` (default `/models/`,
  * served by Vite from `public/models/`). Each loaded scene gets shadow flags
  * set on all its meshes. Files that fail to load are skipped with a warning;
- * the library then falls back to placeholders for those keys. `onProgress`
- * is called after every file settles, with the loaded count and the total.
+ * the library then falls back to placeholders for those keys, and scenery
+ * keys simply have no model. `onProgress` is called after every file settles,
+ * with the loaded count and the total.
  *
  * `overrides` maps model keys to explicit URLs (e.g. base64 data URLs from
  * `embeddedModels.ts`); keys present there are loaded from that URL instead
@@ -99,7 +121,7 @@ export async function loadModelLibrary(
   onProgress?: (loaded: number, total: number) => void,
   overrides?: Record<string, string>,
 ): Promise<ModelLibrary> {
-  const keys = allModelKeys();
+  const keys = [...allModelKeys(), ...DECOR_KEYS];
   const loader = new GLTFLoader();
   const templates = new Map<string, THREE.Object3D>();
   let settled = 0;

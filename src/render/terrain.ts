@@ -41,6 +41,13 @@ interface WorldPoint {
   z: number;
 }
 
+/** A flat area: terrain around (x, z) is levelled to the height at its centre. */
+export interface TerrainPad {
+  x: number;
+  z: number;
+  r: number;
+}
+
 /**
  * Deterministic terrain: gentle fbm bumps inside the play area, hills rising
  * outside it, and a flattened road corridor around the path polyline.
@@ -52,11 +59,15 @@ export class Terrain {
   private readonly seed: number;
   /** Road polyline in world XZ coordinates, extended 60 units past both ends. */
   private readonly road: WorldPoint[];
+  /** Precomputed pad levels: padY[i] = rawHeight at pad i's centre. */
+  private readonly pads: TerrainPad[];
+  private readonly padY: number[];
 
-  constructor(map: GameMap, seed = 1337) {
+  constructor(map: GameMap, seed = 1337, pads: TerrainPad[] = []) {
     this.seed = seed;
     this.halfW = (map.width * TILE) / 2;
     this.halfH = (map.height * TILE) / 2;
+    this.pads = pads;
 
     const pts: WorldPoint[] = map.path.map((wp) => {
       const v = tileToWorld(wp.x, wp.y, map);
@@ -83,6 +94,7 @@ export class Terrain {
     }
 
     this.road = pts;
+    this.padY = pads.map((p) => this.rawHeight(p.x, p.z));
   }
 
   /** Value-noise lattice hash for (ix, iz), returns a value in [-1, 1]. */
@@ -142,8 +154,8 @@ export class Terrain {
     return this.distanceToRoad(wx, wz) < 1.6;
   }
 
-  /** Terrain height in world units at (wx, wz). Deterministic for a seed. */
-  heightAt(wx: number, wz: number): number {
+  /** Raw terrain height at (wx, wz) before any pads are applied. */
+  private rawHeight(wx: number, wz: number): number {
     const detail = this.fbm(wx * 0.08, wz * 0.08, 4);
     const low = this.fbm(wx * 0.03 + 100, wz * 0.03 + 100, 2);
     const base = detail * 0.35 + low * 0.25;
@@ -156,6 +168,30 @@ export class Terrain {
     const roadLevel = low * 0.25 - 0.08;
     const mask = 1 - smoothstep(1.6 + out * 0.15, 2.9 + out * 0.9, r);
     return h * (1 - mask) + roadLevel * mask;
+  }
+
+  /**
+   * Terrain height in world units at (wx, wz). Deterministic for a seed.
+   * Each pad levels the ground under a building towards its centre height.
+   * Where pads overlap, the pad with the strongest mask wins (ties go to the
+   * closer centre), so one pad never undoes another's flat footprint.
+   */
+  heightAt(wx: number, wz: number): number {
+    const raw = this.rawHeight(wx, wz);
+    let bestM = 0;
+    let bestY = raw;
+    let bestD = Infinity;
+    for (let i = 0; i < this.pads.length; i++) {
+      const p = this.pads[i];
+      const d = Math.hypot(wx - p.x, wz - p.z);
+      const m = 1 - smoothstep(p.r * 0.9, p.r * 1.6, d);
+      if (m > bestM || (m === bestM && m > 0 && d < bestD)) {
+        bestM = m;
+        bestY = this.padY[i];
+        bestD = d;
+      }
+    }
+    return raw * (1 - bestM) + bestY * bestM;
   }
 
   /** Unit surface normal at (wx, wz) via central differences (x, y-up, z). */

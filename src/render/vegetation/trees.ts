@@ -268,6 +268,27 @@ const FOREST_MARGIN = 45;
 const FOREST_TRIES = 6000;
 const BUSH_TRIES = 900;
 
+/**
+ * A circle no vegetation may grow in: centre (x, z) plus radius r, kept clear
+ * by `margin` so a tree never leans into the building it sits next to.
+ */
+export interface Exclusion {
+  x: number;
+  z: number;
+  r: number;
+}
+
+/** Margin kept around every exclusion circle. */
+const EXCLUSION_MARGIN = 1;
+
+/** True when (x, z) falls inside any exclusion circle, expanded by 1. */
+function isExcluded(x: number, z: number, exclusions: Exclusion[]): boolean {
+  for (const e of exclusions) {
+    if (Math.hypot(x - e.x, z - e.z) < e.r + EXCLUSION_MARGIN) return true;
+  }
+  return false;
+}
+
 function makePlacement(
   terrain: Terrain,
   kind: TreeKind,
@@ -285,9 +306,14 @@ function makePlacement(
 /**
  * Deterministic scatter: forest (pine/broadleaf) only outside the play area,
  * thinning toward its edge and hugging the road valley; bushes anywhere,
- * sparse inside the play area. Rejects steep slopes and road corridors.
+ * sparse inside the play area. Rejects steep slopes and road corridors, plus
+ * every spot inside an exclusion circle (buildings and wrecks).
  */
-export function scatterTrees(terrain: Terrain, seed = 5): TreePlacement[] {
+export function scatterTrees(
+  terrain: Terrain,
+  seed = 5,
+  exclusions: Exclusion[] = [],
+): TreePlacement[] {
   const rand = makeRandom(seed);
   const placements: TreePlacement[] = [];
 
@@ -301,6 +327,7 @@ export function scatterTrees(terrain: Terrain, seed = 5): TreePlacement[] {
   for (let i = 0; i < FOREST_TRIES; i++) {
     const x = minX + rand() * spanX;
     const z = minZ + rand() * spanZ;
+    if (isExcluded(x, z, exclusions)) continue;
     const out = outsideAmount(x, z, terrain.halfW, terrain.halfH);
     if (out < 1.5) continue;
     // Keep the road valley open: the corridor widens with distance out.
@@ -316,6 +343,7 @@ export function scatterTrees(terrain: Terrain, seed = 5): TreePlacement[] {
   for (let i = 0; i < BUSH_TRIES; i++) {
     const x = minX + rand() * spanX;
     const z = minZ + rand() * spanZ;
+    if (isExcluded(x, z, exclusions)) continue;
     if (terrain.distanceToRoad(x, z) < 2.9) continue;
     if (terrain.normalAt(x, z)[1] < 0.8) continue;
     // Outside the play area bushes are always fine; inside, keep them sparse.
@@ -333,8 +361,12 @@ export function scatterTrees(terrain: Terrain, seed = 5): TreePlacement[] {
  * kind ('pines', 'broadleaves', 'bushes') sharing the foliage material.
  * Trees cast shadows; bushes do not. All receive shadows.
  */
-export function createTrees(terrain: Terrain, seed = 5): THREE.Group {
-  const placements = scatterTrees(terrain, seed);
+export function createTrees(
+  terrain: Terrain,
+  seed = 5,
+  exclusions: Exclusion[] = [],
+): THREE.Group {
+  const placements = scatterTrees(terrain, seed, exclusions);
   const material = createFoliageMaterial();
   const geometries: Record<TreeKind, THREE.BufferGeometry> = {
     pine: createPineGeometry(),

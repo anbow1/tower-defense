@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { Game } from '../src/logic/game';
 import type { TowerKind } from '../src/logic/types';
-import { ENEMY_KINDS, ModelLibrary, allModelKeys, towerModelKey } from '../src/render/models';
+import { DECOR_KEYS, ENEMY_KINDS, ModelLibrary, allModelKeys, towerModelKey } from '../src/render/models';
 import { World } from '../src/render/world';
 
 const MODELS_DIR = fileURLToPath(new URL('../public/models/', import.meta.url));
@@ -41,6 +41,17 @@ describe('allModelKeys', () => {
   });
 });
 
+describe('DECOR_KEYS', () => {
+  it('lists the five scenery keys, none of them a game key', () => {
+    expect(DECOR_KEYS).toHaveLength(5);
+    expect(new Set(DECOR_KEYS).size).toBe(5);
+    for (const key of DECOR_KEYS) {
+      expect(allModelKeys()).not.toContain(key);
+      expect(existsSync(path.join(MODELS_DIR, `${key}.glb`)), `${key}.glb is missing`).toBe(true);
+    }
+  });
+});
+
 describe('towerModelKey', () => {
   it('builds the key and clamps the level to 0..2', () => {
     expect(towerModelKey('mg', 5)).toBe('mg_2');
@@ -64,6 +75,23 @@ describe('ModelLibrary', () => {
     }
     expect(library.wire().name).toBe('wire');
     expect(library.has('tiger')).toBe(false);
+  });
+
+  it('decor returns null for a key that is not loaded, never a placeholder', () => {
+    const library = new ModelLibrary();
+    for (const key of DECOR_KEYS) {
+      expect(library.decor(key)).toBeNull();
+    }
+  });
+
+  it('decor clones the template when one is loaded', () => {
+    const template = makeTigerTemplate();
+    const library = new ModelLibrary(new Map([['decor_wreck', template]]));
+    const clone = library.decor('decor_wreck');
+    expect(clone).not.toBeNull();
+    expect(clone).not.toBe(template);
+    expect(clone!.name).toBe('decor_wreck');
+    expect(library.decor('decor_church')).toBeNull();
   });
 
   it('clones a template: new object, same geometry and materials', () => {

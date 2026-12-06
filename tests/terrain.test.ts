@@ -108,6 +108,46 @@ describe('Terrain height', () => {
   });
 });
 
+describe('Terrain pads', () => {
+  // A pad on the hills outside the play area, where the raw terrain varies.
+  const pad = { x: 40, z: 30, r: 5 };
+
+  it('is flat inside 0.9r of the pad centre', () => {
+    const t = new Terrain(DEFAULT_MAP, 1337, [pad]);
+    const heights: number[] = [t.heightAt(pad.x, pad.z)];
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const rad = pad.r * 0.9;
+      heights.push(t.heightAt(pad.x + Math.cos(a) * rad, pad.z + Math.sin(a) * rad));
+    }
+    const spread = Math.max(...heights) - Math.min(...heights);
+    expect(spread).toBeLessThan(0.05);
+  });
+
+  it('matches the no-pad terrain further than 1.6r from the pad', () => {
+    const withPad = new Terrain(DEFAULT_MAP, 1337, [pad]);
+    const without = new Terrain(DEFAULT_MAP);
+    const far = pad.r * 1.6 + 1;
+    let checked = 0;
+    for (let i = 0; i < 40 && checked < 12; i++) {
+      const a = (i / 40) * Math.PI * 2;
+      const x = pad.x + Math.cos(a) * far;
+      const z = pad.z + Math.sin(a) * far;
+      expect(withPad.heightAt(x, z)).toBe(without.heightAt(x, z));
+      checked++;
+    }
+    expect(checked).toBe(12);
+  });
+
+  it('levelles the pad to the raw height at its centre', () => {
+    // Without a pad the centre height is the raw height; with a pad the whole
+    // flat disc sits at that same level.
+    const raw = new Terrain(DEFAULT_MAP, 7);
+    const t = new Terrain(DEFAULT_MAP, 7, [pad]);
+    expect(t.heightAt(pad.x, pad.z)).toBe(raw.heightAt(pad.x, pad.z));
+  });
+});
+
 describe('Terrain normalAt', () => {
   it('returns a unit normal with y > 0', () => {
     const t = new Terrain(DEFAULT_MAP);

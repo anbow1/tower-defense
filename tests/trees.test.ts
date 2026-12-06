@@ -89,6 +89,29 @@ describe('scatterTrees', () => {
       expect(terrain.distanceToRoad(e[12], e[14])).toBeGreaterThanOrEqual(2.4);
     }
   });
+
+  it('removes every tree and bush inside r + 1 of an exclusion', () => {
+    const exclusions = [
+      { x: -33, z: -17, r: 5 },
+      { x: 35, z: 21, r: 7 },
+      { x: 6, z: -21, r: 3 },
+    ];
+    const placements = scatterTrees(terrain, 5, exclusions);
+    expect(placements.length).toBeGreaterThan(0);
+    for (const placement of placements) {
+      const e = placement.matrix.elements;
+      for (const ex of exclusions) {
+        const d = Math.hypot(e[12] - ex.x, e[14] - ex.z);
+        expect(d, `a ${placement.kind} grew ${d} from (${ex.x}, ${ex.z}), r ${ex.r}`).toBeGreaterThanOrEqual(
+          ex.r + 1,
+        );
+      }
+    }
+  });
+
+  it('defaults to no exclusions, matching an empty list', () => {
+    expect(scatterTrees(terrain)).toEqual(scatterTrees(terrain, 5, []));
+  });
 });
 
 describe('createTrees', () => {

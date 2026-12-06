@@ -6,6 +6,7 @@ import type { GameMap, Vec2 } from '../logic/map';
 import { TILE, headingAt, tileToWorld } from './coords';
 import { Terrain, setActiveTerrain, groundHeight } from './terrain';
 import { ModelLibrary } from './models';
+import { DECOR_PADS, buildDecor } from './decor';
 import { createGrass } from './vegetation/grass';
 import { createTrees } from './vegetation/trees';
 import { diffIds } from './sync';
@@ -131,7 +132,7 @@ export class World {
     this.models = models;
     this.map = game.map;
     this.pathSet = pathTiles(this.map);
-    this.terrain = new Terrain(this.map);
+    this.terrain = new Terrain(this.map, undefined, DECOR_PADS);
     setActiveTerrain(this.terrain);
     this.buildStatic();
   }
@@ -148,7 +149,10 @@ export class World {
   private buildStatic(): void {
     this.scene.add(this.buildTerrainMesh());
     this.scene.add(createGrass(this.terrain));
-    this.scene.add(createTrees(this.terrain));
+    // Keep vegetation out of the scenery footprints (buildings and wrecks).
+    this.scene.add(createTrees(this.terrain, 5, DECOR_PADS));
+    // Ruined buildings and wrecks on the hills around the fight.
+    buildDecor(this.scene, this.terrain, this.models);
     this.buildSpawnMarker();
     this.buildBaseMarker();
   }
