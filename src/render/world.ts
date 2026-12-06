@@ -4,7 +4,7 @@ import { enemyPosition } from '../logic/enemy';
 import { pathTiles } from '../logic/map';
 import type { GameMap, Vec2 } from '../logic/map';
 import { TILE, headingAt, tileToWorld } from './coords';
-import { createEnemyPlaceholder, createTowerPlaceholder, createWirePlaceholder } from './placeholders';
+import { ModelLibrary } from './models';
 import { diffIds } from './sync';
 import type { EnemyKind } from '../logic/types';
 
@@ -65,7 +65,7 @@ function mesh(
 }
 
 interface TowerEntry {
-  object: THREE.Group;
+  object: THREE.Object3D;
   level: number;
 }
 
@@ -86,14 +86,16 @@ export class World {
   private readonly map: GameMap;
   private readonly pathSet: Set<string>;
 
-  private readonly enemies = new Map<number, THREE.Group>();
+  private readonly enemies = new Map<number, THREE.Object3D>();
   private readonly towers = new Map<number, TowerEntry>();
-  private readonly wires = new Map<number, THREE.Group>();
+  private readonly wires = new Map<number, THREE.Object3D>();
   private readonly healthBars = new Map<number, HealthBar>();
+  private readonly models: ModelLibrary;
 
-  constructor(scene: THREE.Scene, game: Game) {
+  constructor(scene: THREE.Scene, game: Game, models: ModelLibrary = new ModelLibrary()) {
     this.scene = scene;
     this.game = game;
+    this.models = models;
     this.map = game.map;
     this.pathSet = pathTiles(this.map);
     this.buildStatic();
@@ -218,7 +220,7 @@ export class World {
     for (const id of added) {
       const enemy = current.find((e) => e.id === id);
       if (!enemy) continue;
-      const obj = createEnemyPlaceholder(enemy.kind);
+      const obj = this.models.enemy(enemy.kind);
       this.scene.add(obj);
       this.enemies.set(id, obj);
       this.healthBars.set(id, this.createHealthBar(enemy.kind));
@@ -294,14 +296,14 @@ export class World {
     for (const tower of current) {
       let entry = this.towers.get(tower.id);
       if (!entry) {
-        const object = createTowerPlaceholder(tower.kind, tower.level);
+        const object = this.models.tower(tower.kind, tower.level);
         this.scene.add(object);
         entry = { object, level: tower.level };
         this.towers.set(tower.id, entry);
       } else if (entry.level !== tower.level) {
         // Level changed: swap in a model with the new rank markers.
         this.scene.remove(entry.object);
-        entry.object = createTowerPlaceholder(tower.kind, tower.level);
+        entry.object = this.models.tower(tower.kind, tower.level);
         entry.level = tower.level;
         this.scene.add(entry.object);
       }
@@ -324,7 +326,7 @@ export class World {
     for (const wire of current) {
       let obj = this.wires.get(wire.id);
       if (!obj) {
-        obj = createWirePlaceholder();
+        obj = this.models.wire();
         this.scene.add(obj);
         this.wires.set(wire.id, obj);
       }
